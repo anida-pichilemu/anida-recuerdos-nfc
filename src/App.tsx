@@ -47,6 +47,8 @@ import {
   Navigation,
   Music,
   Film,
+  Eye,
+  Briefcase,
 } from 'lucide-react';
 import {
   UserRole,
@@ -72,6 +74,8 @@ import ShareStoryModal from './components/ShareStoryModal';
 import AnalyticsDashboard from './components/AnalyticsDashboard';
 import NfcLinkCreator from './components/NfcLinkCreator';
 import HiddenSpotsConfigurator from './components/HiddenSpotsConfigurator';
+import SiteSupportViewer from './components/SiteSupportViewer';
+import AdminManualAndPitch from './components/AdminManualAndPitch';
 
 const COVER_PRESETS = [
   {
@@ -236,7 +240,7 @@ export default function App() {
   const [isHoldingBrand, setIsHoldingBrand] = useState<boolean>(false);
 
   // Backend Hidden Spots Configurator, NFC Link Creator & Analytics Panel state
-  const [adminTab, setAdminTab] = useState<'analytics' | 'spots' | 'links'>('links');
+  const [adminTab, setAdminTab] = useState<'analytics' | 'spots' | 'links' | 'viewer' | 'manual'>('links');
   const [showKeychainLinkCreator, setShowKeychainLinkCreator] = useState<boolean>(false);
   const [copiedCardLinkId, setCopiedCardLinkId] = useState<string>('');
   const [analyticsRefreshSignal, setAnalyticsRefreshSignal] = useState<number>(0);
@@ -1180,6 +1184,30 @@ export default function App() {
                   <Compass className="w-3.5 h-3.5" />
                   <span>Configurador de Rincones</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('viewer')}
+                  className={`px-3 py-1.5 rounded-lg font-medium transition inline-flex items-center gap-1.5 whitespace-nowrap ${
+                    adminTab === 'viewer'
+                      ? 'bg-teal-700 text-white'
+                      : 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5 text-teal-400" />
+                  <span>Visualizador (Soporte)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('manual')}
+                  className={`px-3 py-1.5 rounded-lg font-medium transition inline-flex items-center gap-1.5 whitespace-nowrap ${
+                    adminTab === 'manual'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700'
+                  }`}
+                >
+                  <Briefcase className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Manual & Pitch CORFO</span>
+                </button>
               </div>
               <div className="flex flex-wrap gap-1.5 pl-1 border-l border-neutral-800">
                 <button
@@ -1237,7 +1265,7 @@ export default function App() {
               capsules={capsules}
               refreshSignal={analyticsRefreshSignal}
             />
-          ) : (
+          ) : adminTab === 'spots' ? (
             <HiddenSpotsConfigurator
               capsules={capsules}
               hiddenSpots={hiddenSpots}
@@ -1250,6 +1278,16 @@ export default function App() {
                 readImageAsOptimizedDataUrl(file, (url) => cb(url))
               }
             />
+          ) : adminTab === 'viewer' ? (
+            <SiteSupportViewer
+              capsules={capsules}
+              hiddenSpots={hiddenSpots}
+              theme="dark"
+              onOpenCapsule={handleOpenCapsuleFromCreator}
+              onDeleteCapsule={handleCapsuleDeletedFromCreator}
+            />
+          ) : (
+            <AdminManualAndPitch theme="dark" />
           )}
         </div>
       )}
