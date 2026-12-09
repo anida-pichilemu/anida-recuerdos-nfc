@@ -1,0 +1,11 @@
+{
+  "name": "Remix Reconfig1 NFC Time Capsule AR",
+  "description": "Plataforma de Cápsulas del Tiempo Físicas con Imanes NFC y Realidad Aumentada Web",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
