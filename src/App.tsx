@@ -289,7 +289,7 @@ export default function App() {
     setSelectedStoryIndex(globalIdx);
   };
 
-  // Load capsules and curated hidden spots from backend
+  // Load capsules and curated hidden spots from backend with robust static fallbacks
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlLugar = params.get('lugar');
@@ -312,30 +312,195 @@ export default function App() {
       setGalleryLayout('map');
     }
 
-    fetch('/api/capsules')
-      .then((res) => res.json())
-      .then((data: MagnetCapsule[]) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setCapsules(data);
-          const found =
-            (urlLugar ? data.find((c) => c.id === urlLugar) : null) ||
-            data.find((c) => c.id === activeTagId) ||
-            data[0];
-          setCapsule(found);
-          setActiveTagId(found.id);
-          setSpotCapsuleId(found.id);
-        }
-      })
-      .catch((err) => console.error('Failed to fetch capsules:', err));
+    const loadData = async () => {
+      let loadedCapsules: MagnetCapsule[] = [];
+      let loadedSpots: HiddenSpot[] = [];
 
-    fetch('/api/hidden-spots')
-      .then((res) => res.json())
-      .then((spots: HiddenSpot[]) => {
-        if (Array.isArray(spots)) {
-          setHiddenSpots(spots);
+      try {
+        const resCaps = await fetch('/api/capsules');
+        if (resCaps.ok) {
+          const data = await resCaps.json();
+          if (Array.isArray(data) && data.length > 0) {
+            loadedCapsules = data;
+          }
         }
-      })
-      .catch((err) => console.error('Failed to fetch hidden spots:', err));
+      } catch {
+        // ignore
+      }
+
+      if (loadedCapsules.length === 0) {
+        try {
+          const localStored = localStorage.getItem('anida_capsules_fallback');
+          if (localStored) {
+            loadedCapsules = JSON.parse(localStored);
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (loadedCapsules.length === 0) {
+        loadedCapsules = [
+          {
+            id: 'pichilemu-042',
+            tagUrl: 'anida.cl/r/pichilemu-042',
+            mode: 'turismo',
+            code: 'PICH-042',
+            title: 'Pichilemu y Punta de Lobos',
+            subtitle: 'ANIDA Recuerdos • Capital del Surf y Patrimonio Costero',
+            batch: 'Pichilemu • Lote #042',
+            locationName: 'Pichilemu',
+            coverImage: '/src/assets/images/pichilemu_punta_lobos_1796838162273.jpg',
+            pin: '1234',
+            maxSlots: 35,
+            maxPhotos: 30,
+            maxVideos: 5,
+            infographic: {
+              fullGeography: 'Pichilemu, Provincia de Cardenal Caro, Región de O’Higgins, Chile',
+              summary: 'Pichilemu, capital mundial del surf, combina arquitectura patrimonial y extensas playas de arena gris.',
+              history: 'Consolidación urbana a fines del siglo XIX bajo el impulso de Agustín Ross Edwards.',
+              heritageAndTraditions: 'Monumentos Históricos Nacionales como el Centro Cultural Agustín Ross y Punta de Lobos.',
+              highlights: [
+                { label: 'Punta de Lobos', detail: 'Reserva Mundial de Surf con olas icónicas.' },
+                { label: 'Parque Agustín Ross', detail: 'Monumento Histórico Nacional frente al mar.' },
+              ],
+              coordinatesLabel: '34°23′07″S 72°00′18″O',
+              latitude: -34.3853,
+              longitude: -72.005,
+              sources: [{ title: 'Municipalidad de Pichilemu', uri: 'https://www.pichilemu.cl/' }],
+            },
+            memories: [
+              {
+                id: 'm1',
+                type: 'image',
+                orientation: 'landscape',
+                featured: true,
+                url: '/src/assets/images/pichilemu_punta_lobos_1796838162273.jpg',
+                caption: 'Atardecer dorado frente a Los Morros en Punta de Lobos.',
+                date: '15 Feb 2026',
+                timestamp: '2026-02-15T19:45:00',
+                dayLabel: 'Día 1',
+                location: 'Punta de Lobos, Pichilemu',
+                gps: { lat: -34.4285, lng: -72.0392 },
+              },
+              {
+                id: 'm2',
+                type: 'image',
+                orientation: 'portrait',
+                url: '/src/assets/images/memory_vertical_surf_cliff_1796841152290.jpg',
+                caption: 'Caminata por la pasarela de madera después de la última sesión.',
+                date: '16 Feb 2026',
+                timestamp: '2026-02-16T10:15:00',
+                dayLabel: 'Día 2',
+                location: 'Mirador Sur, Punta de Lobos',
+                gps: { lat: -34.4312, lng: -72.0375 },
+              },
+              {
+                id: 'm3',
+                type: 'image',
+                orientation: 'square',
+                url: '/src/assets/images/memory_square_coastal_picnic_1796841153123.jpg',
+                caption: 'Desayuno tranquilo en la terraza mirando el Pacífico.',
+                date: '17 Feb 2026',
+                timestamp: '2026-02-17T09:30:00',
+                dayLabel: 'Día 3',
+                location: 'La Puntilla, Pichilemu',
+                gps: { lat: -34.3818, lng: -72.0148 },
+              },
+            ],
+          },
+          {
+            id: 'ciruelos-015',
+            tagUrl: 'anida.cl/r/ciruelos-015',
+            mode: 'turismo',
+            code: 'CIR-015',
+            title: 'Tardes en Ciruelos',
+            subtitle: 'Álbum personal · Patrimonio Rural',
+            batch: 'Ciruelos • Lote #015',
+            locationName: 'Ciruelos',
+            coverImage: '/src/assets/images/ciruelos_iglesia_rural_1796838161985.jpg',
+            pin: '5678',
+            maxSlots: 35,
+            maxPhotos: 30,
+            maxVideos: 5,
+            infographic: {
+              fullGeography: 'Ciruelos, Comuna de Pichilemu, Región de O’Higgins, Chile',
+              summary: 'Localidad rural histórica con arquitectura de adobe y tradición campesina.',
+              history: 'Centro religioso y comunitario del secano costero.',
+              heritageAndTraditions: 'Parroquia San Andrés y Museo del Niño Rural.',
+              highlights: [{ label: 'Parroquia San Andrés', detail: 'Templo rural tradicional en adobe.' }],
+              coordinatesLabel: '34°25′12″S 71°54′30″O',
+              latitude: -34.42,
+              longitude: -71.91,
+              sources: [],
+            },
+            memories: [
+              {
+                id: 'mc1',
+                type: 'image',
+                orientation: 'landscape',
+                featured: true,
+                url: '/src/assets/images/ciruelos_iglesia_rural_1796838161985.jpg',
+                caption: 'Fachada histórica de la Iglesia de Ciruelos.',
+                date: '10 Feb 2026',
+                timestamp: '2026-02-10T14:00:00',
+                dayLabel: 'Día 1',
+                location: 'Ciruelos Centro',
+                gps: { lat: -34.42, lng: -71.91 },
+              },
+            ],
+          },
+        ];
+      }
+
+      setCapsules(loadedCapsules);
+      const found =
+        (urlLugar ? loadedCapsules.find((c) => c.id === urlLugar) : null) ||
+        loadedCapsules.find((c) => c.id === activeTagId) ||
+        loadedCapsules[0];
+      if (found) {
+        setCapsule(found);
+        setActiveTagId(found.id);
+        setSpotCapsuleId(found.id);
+      }
+
+      try {
+        const resSpots = await fetch('/api/hidden-spots');
+        if (resSpots.ok) {
+          const spots = await resSpots.json();
+          if (Array.isArray(spots)) loadedSpots = spots;
+        }
+      } catch {
+        // ignore
+      }
+
+      if (loadedSpots.length === 0) {
+        try {
+          const localSpots = localStorage.getItem('anida_spots_fallback');
+          if (localSpots) loadedSpots = JSON.parse(localSpots);
+        } catch {
+          // ignore
+        }
+      }
+
+      if (loadedSpots.length === 0) {
+        loadedSpots = [
+          {
+            id: 'spot-1',
+            capsuleId: 'pichilemu-042',
+            name: 'Mirador Secreto de los Pescadores',
+            category: 'Mirador Panorámico',
+            description: 'Un rincón escondido entre los acantilados con vista perfecta a las rompientes del sur.',
+            photoTip: 'Ideal para capturar la puesta de sol con plano abierto.',
+            imageUrl: '/src/assets/images/pichilemu_punta_lobos_1796838162273.jpg',
+            gps: { lat: -34.432, lng: -72.038 },
+          },
+        ];
+      }
+      setHiddenSpots(loadedSpots);
+    };
+
+    loadData();
   }, []);
 
   // Sync active capsule fields
@@ -464,13 +629,23 @@ export default function App() {
 
   const persistCapsule = async (updatedCap: MagnetCapsule) => {
     try {
-      await fetch('/api/capsules', {
+      const res = await fetch('/api/capsules', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updatedCap),
       });
-    } catch (err) {
-      console.error('Failed to persist capsule:', err);
+      if (!res.ok) throw new Error('API persist failed');
+    } catch {
+      // Fallback localStorage for static hosting
+      try {
+        const stored = localStorage.getItem('anida_capsules_fallback');
+        let list: MagnetCapsule[] = stored ? JSON.parse(stored) : capsules;
+        list = list.map((c) => (c.id === updatedCap.id ? updatedCap : c));
+        if (!list.some((c) => c.id === updatedCap.id)) list.push(updatedCap);
+        localStorage.setItem('anida_capsules_fallback', JSON.stringify(list));
+      } catch {
+        // ignore
+      }
     }
   };
 
