@@ -530,13 +530,17 @@ export default function HiddenSpotsConfigurator({
 
   const handleDelete = async (spotId: string, spotLabel?: string) => {
     setStatusMessage('');
+    let deletedInCloud = false;
+    let errText = '';
     try {
-      await fetchApiJson<{ success?: boolean }>(
+      const apiRes = await fetchApiDetailed<{ success?: boolean }>(
         `/api/hidden-spots/${encodeURIComponent(spotId)}`,
         { method: 'DELETE' }
       );
-    } catch {
-      // fallback to local storage deletion
+      deletedInCloud = Boolean(apiRes.ok);
+      if (!apiRes.ok && apiRes.error) errText = apiRes.error;
+    } catch (err: any) {
+      errText = err?.message || 'error de red';
     }
     deleteLocalSpot(spotId);
     onSpotDeleted(spotId);
@@ -544,8 +548,15 @@ export default function HiddenSpotsConfigurator({
     if (editingSpotId === spotId) {
       resetDraft();
     }
+    setStatusIsLocalOnly(!deletedInCloud);
     setStatusMessage(
-      spotLabel ? `Rincón "${spotLabel}" eliminado.` : 'Rincón eliminado.'
+      deletedInCloud
+        ? spotLabel
+          ? `Rincón "${spotLabel}" eliminado de la base compartida.`
+          : 'Rincón eliminado de la base compartida.'
+        : spotLabel
+        ? `Rincón "${spotLabel}" eliminado solo localmente${errText ? ` (${errText})` : ''}.`
+        : 'Rincón eliminado solo localmente.'
     );
   };
 
@@ -1339,7 +1350,15 @@ export default function HiddenSpotsConfigurator({
             sectorSpotsCount={sectorSpots.length}
             onUpdateSpot={(updated) => {
               setViewingMiniSiteSpot(updated);
+              upsertLocalSpot(updated);
               onSpotSaved(updated, true);
+              fetchApiDetailed<{ success?: boolean; spot?: HiddenSpot }>('/api/hidden-spots', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(updated),
+              }).then((res) => {
+                if (!res.ok) markLocalDirty();
+              });
             }}
             onClose={() => setViewingMiniSiteSpot(null)}
           />

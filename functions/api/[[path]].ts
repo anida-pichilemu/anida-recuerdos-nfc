@@ -173,22 +173,301 @@ function computeDistanceKm(a: { lat: number; lng: number }, b: { lat: number; ln
 const verifiedDbs = new WeakSet<object>();
 const initDbPromises = new WeakMap<object, Promise<{ ok: boolean; error?: string }>>();
 
-async function ensureColumns(
-  db: D1Database,
-  table: string,
-  expectedCols: Array<{ name: string; ddl: string }>
-): Promise<void> {
+interface PragmaColInfo {
+  cid: number;
+  name: string;
+  type: string;
+  notnull: number;
+  dflt_value: string | null;
+  pk: number;
+}
+
+interface TableMigrationSpec {
+  table: string;
+  columns: string[];
+  createSql: (tableName: string) => string;
+  selectExprs: (existing: Set<string>) => string[];
+  indexSqls: string[];
+}
+
+function buildDataJsonSelectExpr(existing: Set<string>): string {
+  const hasDataJson = existing.has('data_json');
+  const hasLegacyData = existing.has('data');
+  if (hasDataJson && hasLegacyData) {
+    return `CASE
+      WHEN TRIM(COALESCE(data_json, '')) NOT IN ('', '{}', 'null') THEN data_json
+      WHEN TRIM(COALESCE(data, '')) NOT IN ('', '{}', 'null') THEN data
+      ELSE '{}'
+    END`;
+  }
+  if (hasDataJson) {
+    return `COALESCE(NULLIF(TRIM(data_json), ''), '{}')`;
+  }
+  if (hasLegacyData) {
+    return `COALESCE(NULLIF(TRIM(data), ''), '{}')`;
+  }
+  return `'{}'`;
+}
+
+// Child / independent tables first, capsules last so legacy foreign keys never block table rebuilds
+const TABLE_MIGRATION_SPECS: TableMigrationSpec[] = [
+  {
+    table: 'hidden_spots',
+    columns: ['id', 'capsule_id', 'name', 'category', 'has_mini_site', 'data_json', 'updated_at'],
+    createSql: (t) => `CREATE TABLE IF NOT EXISTS ${t} (
+      id TEXT PRIMARY KEY,
+      capsule_id TEXT NOT NULL DEFAULT '',
+      name TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT '',
+      has_mini_site INTEGER NOT NULL DEFAULT 0,
+      data_json TEXT NOT NULL DEFAULT '{}',
+      updated_at TEXT NOT NULL DEFAULT ''
+    )`,
+    selectExprs: (ex) => [
+      ex.has('id') ? 'id' : `''`,
+      ex.has('capsule_id') ? `COALESCE(capsule_id, '')` : `''`,
+      ex.has('name') ? `COALESCE(name, '')` : `''`,
+      ex.has('category') ? `COALESCE(category, '')` : `''`,
+      ex.has('has_mini_site') ? `COALESCE(has_mini_site, 0)` : `0`,
+      buildDataJsonSelectExpr(ex),
+      ex.has('updated_at') ? `COALESCE(updated_at, '')` : `''`,
+    ],
+    indexSqls: [
+      `CREATE INDEX IF NOT EXISTS idx_hidden_spots_capsule ON hidden_spots (capsule_id)`,
+    ],
+  },
+  {
+    table: 'guide_visitors',
+    columns: ['visitor_id', 'email', 'visitor_type', 'capsule_id', 'data_json', 'updated_at'],
+    createSql: (t) => `CREATE TABLE IF NOT EXISTS ${t} (
+      visitor_id TEXT PRIMARY KEY,
+      email TEXT NOT NULL DEFAULT '',
+      visitor_type TEXT NOT NULL DEFAULT 'guia_visitante',
+      capsule_id TEXT NOT NULL DEFAULT '',
+      data_json TEXT NOT NULL DEFAULT '{}',
+      updated_at TEXT NOT NULL DEFAULT ''
+    )`,
+    selectExprs: (ex) => [
+      ex.has('visitor_id') ? 'visitor_id' : ex.has('id') ? 'id' : `''`,
+      ex.has('email') ? `COALESCE(email, '')` : `''`,
+      ex.has('visitor_type') ? `COALESCE(visitor_type, 'guia_visitante')` : `'guia_visitante'`,
+      ex.has('capsule_id') ? `COALESCE(capsule_id, '')` : `''`,
+      buildDataJsonSelectExpr(ex),
+      ex.has('updated_at') ? `COALESCE(updated_at, '')` : `''`,
+    ],
+    indexSqls: [
+      `CREATE INDEX IF NOT EXISTS idx_guide_visitors_capsule ON guide_visitors (capsule_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_guide_visitors_email ON guide_visitors (email)`,
+    ],
+  },
+  {
+    table: 'spot_categories',
+    columns: ['category', 'label', 'best_time', 'photo_tip', 'sort_order'],
+    createSql: (t) => `CREATE TABLE IF NOT EXISTS ${t} (
+      category TEXT PRIMARY KEY,
+      label TEXT NOT NULL DEFAULT '',
+      best_time TEXT NOT NULL DEFAULT '',
+      photo_tip TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0
+    )`,
+    selectExprs: (ex) => [
+      ex.has('category') ? 'category' : ex.has('id') ? 'id' : `''`,
+      ex.has('label') ? `COALESCE(label, '')` : `''`,
+      ex.has('best_time') ? `COALESCE(best_time, '')` : `''`,
+      ex.has('photo_tip') ? `COALESCE(photo_tip, '')` : `''`,
+      ex.has('sort_order') ? `COALESCE(sort_order, 0)` : `0`,
+    ],
+    indexSqls: [],
+  },
+  {
+    table: 'analytics_state',
+    columns: ['id', 'data_json', 'updated_at'],
+    createSql: (t) => `CREATE TABLE IF NOT EXISTS ${t} (
+      id TEXT PRIMARY KEY,
+      data_json TEXT NOT NULL DEFAULT '{}',
+      updated_at TEXT NOT NULL DEFAULT ''
+    )`,
+    selectExprs: (ex) => [
+      ex.has('id') ? 'id' : `'main'`,
+      buildDataJsonSelectExpr(ex),
+      ex.has('updated_at') ? `COALESCE(updated_at, '')` : `''`,
+    ],
+    indexSqls: [],
+  },
+  {
+    table: 'capsules',
+    columns: ['id', 'mode', 'code', 'title', 'location_name', 'data_json', 'updated_at'],
+    createSql: (t) => `CREATE TABLE IF NOT EXISTS ${t} (
+      id TEXT PRIMARY KEY,
+      mode TEXT NOT NULL DEFAULT 'turismo',
+      code TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL DEFAULT '',
+      location_name TEXT NOT NULL DEFAULT '',
+      data_json TEXT NOT NULL DEFAULT '{}',
+      updated_at TEXT NOT NULL DEFAULT ''
+    )`,
+    selectExprs: (ex) => [
+      ex.has('id') ? 'id' : `''`,
+      ex.has('mode') ? `COALESCE(mode, 'turismo')` : `'turismo'`,
+      ex.has('code') ? `COALESCE(code, '')` : `''`,
+      ex.has('title') ? `COALESCE(title, '')` : `''`,
+      ex.has('location_name') ? `COALESCE(location_name, '')` : `''`,
+      buildDataJsonSelectExpr(ex),
+      ex.has('updated_at') ? `COALESCE(updated_at, '')` : `''`,
+    ],
+    indexSqls: [],
+  },
+];
+
+async function reconcileTableSchema(db: D1Database, spec: TableMigrationSpec): Promise<void> {
+  const info = await db.prepare(`PRAGMA table_info(${spec.table})`).all<PragmaColInfo>();
+  const cols = info.results || [];
+
+  if (cols.length === 0) {
+    await db.prepare(spec.createSql(spec.table)).run();
+    for (const idxSql of spec.indexSqls) {
+      await db.prepare(idxSql).run();
+    }
+    return;
+  }
+
+  const existingNames = new Set(cols.map((c) => c.name));
+  const expectedSet = new Set(spec.columns);
+
+  const hasMissingExpected = spec.columns.some((col) => !existingNames.has(col));
+  const hasLegacyOrRogueCol = cols.some(
+    (c) =>
+      !expectedSet.has(c.name) &&
+      (c.name === 'data' || (c.notnull === 1 && (c.dflt_value === null || c.dflt_value === '')))
+  );
+
+  if (hasMissingExpected || hasLegacyOrRogueCol) {
+    const tmpTable = `${spec.table}__v2mig`;
+    await db.prepare(`DROP TABLE IF EXISTS ${tmpTable}`).run();
+    await db.prepare(spec.createSql(tmpTable)).run();
+    const copySql = `INSERT OR IGNORE INTO ${tmpTable} (${spec.columns.join(', ')})
+      SELECT ${spec.selectExprs(existingNames).join(', ')} FROM ${spec.table}`;
+    await db.prepare(copySql).run();
+    await db.prepare(`DROP TABLE ${spec.table}`).run();
+    await db.prepare(`ALTER TABLE ${tmpTable} RENAME TO ${spec.table}`).run();
+  }
+
+  for (const idxSql of spec.indexSqls) {
+    await db.prepare(idxSql).run();
+  }
+}
+
+async function backfillMigratedMetadata(db: D1Database): Promise<void> {
   try {
-    const info = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
-    const existing = new Set((info.results || []).map((r) => r.name));
-    if (existing.size === 0) return;
-    for (const col of expectedCols) {
-      if (!existing.has(col.name)) {
-        await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${col.ddl}`).run().catch(() => {});
+    const { results: capRows } = await db
+      .prepare(`SELECT id, code, title, location_name, data_json FROM capsules`)
+      .all<{ id: string; code: string; title: string; location_name: string; data_json: string }>();
+    for (const row of capRows || []) {
+      let parsed: MagnetCapsule | null = null;
+      try {
+        parsed = JSON.parse(row.data_json) as MagnetCapsule;
+      } catch {
+        parsed = null;
+      }
+      if (!parsed || !parsed.id || !parsed.locationName) {
+        await db.prepare(`DELETE FROM capsules WHERE id = ?`).bind(row.id).run().catch(() => {});
+        continue;
+      }
+      if (!row.code || !row.title || !row.location_name) {
+        await db
+          .prepare(`UPDATE capsules SET mode = ?, code = ?, title = ?, location_name = ? WHERE id = ?`)
+          .bind(
+            parsed.mode || 'turismo',
+            parsed.code || parsed.id.toUpperCase(),
+            parsed.title || parsed.locationName,
+            parsed.locationName,
+            row.id
+          )
+          .run()
+          .catch(() => {});
       }
     }
   } catch {
-    // ignore pragma issues
+    // ignore optional backfill issues
+  }
+
+  try {
+    const { results: spotRows } = await db
+      .prepare(`SELECT id, capsule_id, name, category, data_json FROM hidden_spots`)
+      .all<{ id: string; capsule_id: string; name: string; category: string; data_json: string }>();
+    for (const row of spotRows || []) {
+      let parsed: HiddenSpot | null = null;
+      try {
+        parsed = JSON.parse(row.data_json) as HiddenSpot;
+      } catch {
+        parsed = null;
+      }
+      if (!parsed || !parsed.id || !parsed.name || !parsed.capsuleId) {
+        await db.prepare(`DELETE FROM hidden_spots WHERE id = ?`).bind(row.id).run().catch(() => {});
+        continue;
+      }
+      if (!row.capsule_id || !row.name || !row.category) {
+        await db
+          .prepare(
+            `UPDATE hidden_spots SET capsule_id = ?, name = ?, category = ?, has_mini_site = ? WHERE id = ?`
+          )
+          .bind(
+            parsed.capsuleId,
+            parsed.name,
+            parsed.category || 'Rincón oculto',
+            parsed.hasMiniSite ? 1 : 0,
+            row.id
+          )
+          .run()
+          .catch(() => {});
+      }
+    }
+  } catch {
+    // ignore optional backfill issues
+  }
+
+  try {
+    const { results: visRows } = await db
+      .prepare(`SELECT visitor_id, email, visitor_type, capsule_id, data_json FROM guide_visitors`)
+      .all<{
+        visitor_id: string;
+        email: string;
+        visitor_type: string;
+        capsule_id: string;
+        data_json: string;
+      }>();
+    for (const row of visRows || []) {
+      let parsed: VisitorPassportProfile | null = null;
+      try {
+        parsed = JSON.parse(row.data_json) as VisitorPassportProfile;
+      } catch {
+        parsed = null;
+      }
+      if (!parsed || !parsed.visitorId || !parsed.name) {
+        await db
+          .prepare(`DELETE FROM guide_visitors WHERE visitor_id = ?`)
+          .bind(row.visitor_id)
+          .run()
+          .catch(() => {});
+        continue;
+      }
+      if (!row.capsule_id) {
+        await db
+          .prepare(
+            `UPDATE guide_visitors SET email = ?, visitor_type = ?, capsule_id = ? WHERE visitor_id = ?`
+          )
+          .bind(
+            parsed.email || '',
+            parsed.visitorType === 'comprador_album' ? 'comprador_album' : 'guia_visitante',
+            parsed.capsuleId || 'pichilemu-042',
+            row.visitor_id
+          )
+          .run()
+          .catch(() => {});
+      }
+    }
+  } catch {
+    // ignore optional backfill issues
   }
 }
 
@@ -202,29 +481,19 @@ async function ensureSchemaAndSeed(db: D1Database): Promise<{ ok: boolean; error
 
   const runInit = (async (): Promise<{ ok: boolean; error?: string }> => {
     try {
-      // Fast path: 1 single D1 query on cold isolate when tables & seed already exist
+      let hasSeededV1 = false;
+      let hasSchemaV2Clean = false;
+
+      // Fast path: 1 single D1 query on cold isolate when schema_v2_clean & seed already exist
       try {
-        const seeded = await db
-          .prepare(`SELECT value FROM meta_flags WHERE key = 'seeded_v1'`)
-          .first<{ value: string }>();
-        if (seeded?.value) {
-          // Verify core tables actually exist and have expected columns
-          await ensureColumns(db, 'capsules', [
-            { name: 'mode', ddl: `mode TEXT NOT NULL DEFAULT 'turismo'` },
-            { name: 'code', ddl: `code TEXT NOT NULL DEFAULT ''` },
-            { name: 'title', ddl: `title TEXT NOT NULL DEFAULT ''` },
-            { name: 'location_name', ddl: `location_name TEXT NOT NULL DEFAULT ''` },
-            { name: 'data_json', ddl: `data_json TEXT NOT NULL DEFAULT '{}'` },
-            { name: 'updated_at', ddl: `updated_at TEXT NOT NULL DEFAULT ''` },
-          ]);
-          await ensureColumns(db, 'hidden_spots', [
-            { name: 'capsule_id', ddl: `capsule_id TEXT NOT NULL DEFAULT ''` },
-            { name: 'name', ddl: `name TEXT NOT NULL DEFAULT ''` },
-            { name: 'category', ddl: `category TEXT NOT NULL DEFAULT ''` },
-            { name: 'has_mini_site', ddl: `has_mini_site INTEGER NOT NULL DEFAULT 0` },
-            { name: 'data_json', ddl: `data_json TEXT NOT NULL DEFAULT '{}'` },
-            { name: 'updated_at', ddl: `updated_at TEXT NOT NULL DEFAULT ''` },
-          ]);
+        const { results: flagRows } = await db
+          .prepare(`SELECT key, value FROM meta_flags WHERE key IN ('seeded_v1', 'schema_v2_clean')`)
+          .all<{ key: string; value: string }>();
+        for (const r of flagRows || []) {
+          if (r.key === 'seeded_v1' && r.value) hasSeededV1 = true;
+          if (r.key === 'schema_v2_clean' && r.value) hasSchemaV2Clean = true;
+        }
+        if (hasSeededV1 && hasSchemaV2Clean) {
           verifiedDbs.add(db);
           return { ok: true };
         }
@@ -232,80 +501,26 @@ async function ensureSchemaAndSeed(db: D1Database): Promise<{ ok: boolean; error
         // Table meta_flags does not exist yet — create schema below
       }
 
-      const ddlSqls = [
-        `CREATE TABLE IF NOT EXISTS meta_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
-        `CREATE TABLE IF NOT EXISTS capsules (
-          id TEXT PRIMARY KEY,
-          mode TEXT NOT NULL DEFAULT 'turismo',
-          code TEXT NOT NULL,
-          title TEXT NOT NULL,
-          location_name TEXT NOT NULL,
-          data_json TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        )`,
-        `CREATE TABLE IF NOT EXISTS hidden_spots (
-          id TEXT PRIMARY KEY,
-          capsule_id TEXT NOT NULL,
-          name TEXT NOT NULL,
-          category TEXT NOT NULL,
-          has_mini_site INTEGER NOT NULL DEFAULT 0,
-          data_json TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        )`,
-        `CREATE TABLE IF NOT EXISTS spot_categories (
-          category TEXT PRIMARY KEY,
-          label TEXT NOT NULL,
-          best_time TEXT NOT NULL,
-          photo_tip TEXT NOT NULL,
-          sort_order INTEGER NOT NULL DEFAULT 0
-        )`,
-        `CREATE TABLE IF NOT EXISTS guide_visitors (
-          visitor_id TEXT PRIMARY KEY,
-          email TEXT NOT NULL DEFAULT '',
-          visitor_type TEXT NOT NULL DEFAULT 'guia_visitante',
-          capsule_id TEXT NOT NULL,
-          data_json TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        )`,
-        `CREATE TABLE IF NOT EXISTS analytics_state (
-          id TEXT PRIMARY KEY,
-          data_json TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        )`,
-      ];
+      await db
+        .prepare(`CREATE TABLE IF NOT EXISTS meta_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)`)
+        .run();
 
-      try {
-        await db.batch(ddlSqls.map((sql) => db.prepare(sql)));
-      } catch {
-        for (const sql of ddlSqls) {
-          await db.prepare(sql).run();
-        }
+      for (const spec of TABLE_MIGRATION_SPECS) {
+        await reconcileTableSchema(db, spec);
       }
 
-      await ensureColumns(db, 'capsules', [
-        { name: 'mode', ddl: `mode TEXT NOT NULL DEFAULT 'turismo'` },
-        { name: 'code', ddl: `code TEXT NOT NULL DEFAULT ''` },
-        { name: 'title', ddl: `title TEXT NOT NULL DEFAULT ''` },
-        { name: 'location_name', ddl: `location_name TEXT NOT NULL DEFAULT ''` },
-        { name: 'data_json', ddl: `data_json TEXT NOT NULL DEFAULT '{}'` },
-        { name: 'updated_at', ddl: `updated_at TEXT NOT NULL DEFAULT ''` },
-      ]);
-      await ensureColumns(db, 'hidden_spots', [
-        { name: 'capsule_id', ddl: `capsule_id TEXT NOT NULL DEFAULT ''` },
-        { name: 'name', ddl: `name TEXT NOT NULL DEFAULT ''` },
-        { name: 'category', ddl: `category TEXT NOT NULL DEFAULT ''` },
-        { name: 'has_mini_site', ddl: `has_mini_site INTEGER NOT NULL DEFAULT 0` },
-        { name: 'data_json', ddl: `data_json TEXT NOT NULL DEFAULT '{}'` },
-        { name: 'updated_at', ddl: `updated_at TEXT NOT NULL DEFAULT ''` },
-      ]);
+      await backfillMigratedMetadata(db);
 
-      const seededAfterCreate = await db
-        .prepare(`SELECT value FROM meta_flags WHERE key = 'seeded_v1'`)
-        .first<{ value: string }>()
-        .catch(() => null);
+      const seededAfterCreate = hasSeededV1
+        ? { value: '1' }
+        : await db
+            .prepare(`SELECT value FROM meta_flags WHERE key = 'seeded_v1'`)
+            .first<{ value: string }>()
+            .catch(() => null);
+
+      const nowIso = new Date().toISOString();
 
       if (!seededAfterCreate) {
-        const nowIso = new Date().toISOString();
         const seedStatements: D1PreparedStatement[] = [];
         for (const cap of DEFAULT_CAPSULES) {
           seedStatements.push(
@@ -359,7 +574,7 @@ async function ensureSchemaAndSeed(db: D1Database): Promise<{ ok: boolean; error
             .prepare(`INSERT OR REPLACE INTO meta_flags (key, value) VALUES ('seeded_v1', ?)`)
             .bind(nowIso)
         );
-        // Chunk seed statements into small batches of 5 to respect D1 batch limits
+        // Chunk seed statements into small batches of 5 to respect D1 limits
         for (let i = 0; i < seedStatements.length; i += 5) {
           const chunk = seedStatements.slice(i, i + 5);
           try {
@@ -371,6 +586,11 @@ async function ensureSchemaAndSeed(db: D1Database): Promise<{ ok: boolean; error
           }
         }
       }
+
+      await db
+        .prepare(`INSERT OR REPLACE INTO meta_flags (key, value) VALUES ('schema_v2_clean', ?)`)
+        .bind(nowIso)
+        .run();
 
       verifiedDbs.add(db);
       return { ok: true };
@@ -396,7 +616,12 @@ async function getAllCapsules(db: D1Database): Promise<MagnetCapsule[]> {
     const parsed = results
       .map((r) => {
         try {
-          return JSON.parse(r.data_json) as MagnetCapsule;
+          const c = JSON.parse(r.data_json) as MagnetCapsule;
+          if (!c || !c.id || !c.locationName) return null;
+          return {
+            ...c,
+            memories: Array.isArray(c.memories) ? c.memories : [],
+          };
         } catch {
           return null;
         }
@@ -424,7 +649,15 @@ async function getAllSpots(db: D1Database, capsuleId?: string): Promise<HiddenSp
     const parsed = results
       .map((r) => {
         try {
-          return JSON.parse(r.data_json) as HiddenSpot;
+          const s = JSON.parse(r.data_json) as HiddenSpot;
+          if (!s || !s.id || !s.name || !s.capsuleId) return null;
+          return {
+            ...s,
+            gps:
+              s.gps && Number.isFinite(s.gps.lat) && Number.isFinite(s.gps.lng)
+                ? s.gps
+                : { lat: -34.39, lng: -72.01 },
+          };
         } catch {
           return null;
         }
@@ -443,23 +676,28 @@ async function getAllSpots(db: D1Database, capsuleId?: string): Promise<HiddenSp
 }
 
 async function getAllVisitors(db: D1Database): Promise<VisitorPassportProfile[]> {
-  const { results } = await db
-    .prepare(`SELECT data_json FROM guide_visitors ORDER BY updated_at DESC`)
-    .all<{ data_json: string }>();
-  return results
-    .map((r) => {
-      try {
-        const v = JSON.parse(r.data_json) as VisitorPassportProfile;
-        return {
-          ...v,
-          visitorType:
-            v.visitorType === 'comprador_album' ? 'comprador_album' : 'guia_visitante',
-        } as VisitorPassportProfile;
-      } catch {
-        return null;
-      }
-    })
-    .filter((v): v is VisitorPassportProfile => Boolean(v));
+  try {
+    const { results } = await db
+      .prepare(`SELECT data_json FROM guide_visitors ORDER BY updated_at DESC`)
+      .all<{ data_json: string }>();
+    return (results || [])
+      .map((r) => {
+        try {
+          const v = JSON.parse(r.data_json) as VisitorPassportProfile;
+          if (!v || !v.visitorId || !v.name) return null;
+          return {
+            ...v,
+            visitorType:
+              v.visitorType === 'comprador_album' ? 'comprador_album' : 'guia_visitante',
+          } as VisitorPassportProfile;
+        } catch {
+          return null;
+        }
+      })
+      .filter((v): v is VisitorPassportProfile => Boolean(v));
+  } catch {
+    return [];
+  }
 }
 
 interface AnalyticsStateDoc {
@@ -1124,8 +1362,15 @@ async function handlePagesRequest(context: PagesContext): Promise<Response> {
 
   if (method === 'DELETE' && segments[0] === 'capsules' && segments[1]) {
     const id = decodeURIComponent(segments[1]);
-    await db.prepare(`DELETE FROM capsules WHERE id = ?`).bind(id).run();
-    return jsonResponse({ success: true });
+    try {
+      await db.prepare(`DELETE FROM capsules WHERE id = ?`).bind(id).run();
+      return jsonResponse({ success: true });
+    } catch (err: any) {
+      return jsonResponse(
+        { error: err?.message || 'Error al eliminar sitio en D1', code: 'D1_WRITE_ERROR' },
+        500
+      );
+    }
   }
 
   // ---------------- SPOT CATEGORIES ----------------
@@ -1153,47 +1398,61 @@ async function handlePagesRequest(context: PagesContext): Promise<Response> {
     if (!cat?.category || !cat?.label) {
       return jsonResponse({ error: 'Missing category or label' }, 400);
     }
-    await db
-      .prepare(
-        `INSERT OR REPLACE INTO spot_categories (category, label, best_time, photo_tip, sort_order)
-         VALUES (?, ?, ?, ?, 99)`
-      )
-      .bind(
-        cat.category,
-        cat.label,
-        cat.bestTime || 'Atardecer',
-        cat.photoTip || 'Toma panorámica del entorno.',
-      )
-      .run();
-    const { results } = await db
-      .prepare(`SELECT category, label, best_time, photo_tip FROM spot_categories ORDER BY sort_order ASC`)
-      .all<{ category: string; label: string; best_time: string; photo_tip: string }>();
-    return jsonResponse({
-      success: true,
-      categories: results.map((r) => ({
-        category: r.category,
-        label: r.label,
-        bestTime: r.best_time,
-        photoTip: r.photo_tip,
-      })),
-    });
+    try {
+      await db
+        .prepare(
+          `INSERT OR REPLACE INTO spot_categories (category, label, best_time, photo_tip, sort_order)
+           VALUES (?, ?, ?, ?, 99)`
+        )
+        .bind(
+          cat.category,
+          cat.label,
+          cat.bestTime || 'Atardecer',
+          cat.photoTip || 'Toma panorámica del entorno.',
+        )
+        .run();
+      const { results } = await db
+        .prepare(`SELECT category, label, best_time, photo_tip FROM spot_categories ORDER BY sort_order ASC`)
+        .all<{ category: string; label: string; best_time: string; photo_tip: string }>();
+      return jsonResponse({
+        success: true,
+        categories: results.map((r) => ({
+          category: r.category,
+          label: r.label,
+          bestTime: r.best_time,
+          photoTip: r.photo_tip,
+        })),
+      });
+    } catch (err: any) {
+      return jsonResponse(
+        { error: err?.message || 'Error al guardar categoría en D1', code: 'D1_WRITE_ERROR' },
+        500
+      );
+    }
   }
 
   if (method === 'DELETE' && segments[0] === 'spot-categories' && segments[1]) {
     const catName = decodeURIComponent(segments[1]);
-    await db.prepare(`DELETE FROM spot_categories WHERE category = ?`).bind(catName).run();
-    const { results } = await db
-      .prepare(`SELECT category, label, best_time, photo_tip FROM spot_categories ORDER BY sort_order ASC`)
-      .all<{ category: string; label: string; best_time: string; photo_tip: string }>();
-    return jsonResponse({
-      success: true,
-      categories: results.map((r) => ({
-        category: r.category,
-        label: r.label,
-        bestTime: r.best_time,
-        photoTip: r.photo_tip,
-      })),
-    });
+    try {
+      await db.prepare(`DELETE FROM spot_categories WHERE category = ?`).bind(catName).run();
+      const { results } = await db
+        .prepare(`SELECT category, label, best_time, photo_tip FROM spot_categories ORDER BY sort_order ASC`)
+        .all<{ category: string; label: string; best_time: string; photo_tip: string }>();
+      return jsonResponse({
+        success: true,
+        categories: results.map((r) => ({
+          category: r.category,
+          label: r.label,
+          bestTime: r.best_time,
+          photoTip: r.photo_tip,
+        })),
+      });
+    } catch (err: any) {
+      return jsonResponse(
+        { error: err?.message || 'Error al eliminar categoría en D1', code: 'D1_WRITE_ERROR' },
+        500
+      );
+    }
   }
 
   // ---------------- HIDDEN SPOTS & MINI SITES ----------------
@@ -1354,29 +1613,43 @@ async function handlePagesRequest(context: PagesContext): Promise<Response> {
       recentCheckins: [entry, ...(existing.recentCheckins || [])].slice(0, 30),
     };
 
-    await db
-      .prepare(
-        `INSERT OR REPLACE INTO hidden_spots (id, capsule_id, name, category, has_mini_site, data_json, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        updated.id,
-        updated.capsuleId,
-        updated.name,
-        updated.category,
-        updated.hasMiniSite ? 1 : 0,
-        JSON.stringify(updated),
-        entry.timestamp
-      )
-      .run();
+    try {
+      await db
+        .prepare(
+          `INSERT OR REPLACE INTO hidden_spots (id, capsule_id, name, category, has_mini_site, data_json, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          updated.id,
+          updated.capsuleId,
+          updated.name,
+          updated.category,
+          updated.hasMiniSite ? 1 : 0,
+          JSON.stringify(updated),
+          entry.timestamp
+        )
+        .run();
 
-    return jsonResponse({ success: true, spot: updated, entry, visitor: matchedVisitor || null });
+      return jsonResponse({ success: true, spot: updated, entry, visitor: matchedVisitor || null });
+    } catch (err: any) {
+      return jsonResponse(
+        { error: err?.message || 'Error al registrar check-in en D1', code: 'D1_WRITE_ERROR' },
+        500
+      );
+    }
   }
 
   if (method === 'DELETE' && segments[0] === 'hidden-spots' && segments[1]) {
     const id = decodeURIComponent(segments[1]);
-    await db.prepare(`DELETE FROM hidden_spots WHERE id = ?`).bind(id).run();
-    return jsonResponse({ success: true });
+    try {
+      await db.prepare(`DELETE FROM hidden_spots WHERE id = ?`).bind(id).run();
+      return jsonResponse({ success: true });
+    } catch (err: any) {
+      return jsonResponse(
+        { error: err?.message || 'Error al eliminar rincón en D1', code: 'D1_WRITE_ERROR' },
+        500
+      );
+    }
   }
 
   // ---------------- GUIDE VISITORS ----------------
@@ -1461,22 +1734,29 @@ async function handlePagesRequest(context: PagesContext): Promise<Response> {
           updatedAt: nowIso,
         };
 
-    await db
-      .prepare(
-        `INSERT OR REPLACE INTO guide_visitors (visitor_id, email, visitor_type, capsule_id, data_json, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        savedProfile.visitorId,
-        savedProfile.email,
-        savedProfile.visitorType,
-        savedProfile.capsuleId,
-        JSON.stringify(savedProfile),
-        nowIso
-      )
-      .run();
+    try {
+      await db
+        .prepare(
+          `INSERT OR REPLACE INTO guide_visitors (visitor_id, email, visitor_type, capsule_id, data_json, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          savedProfile.visitorId,
+          savedProfile.email,
+          savedProfile.visitorType,
+          savedProfile.capsuleId,
+          JSON.stringify(savedProfile),
+          nowIso
+        )
+        .run();
 
-    return jsonResponse({ success: true, profile: savedProfile });
+      return jsonResponse({ success: true, profile: savedProfile });
+    } catch (err: any) {
+      return jsonResponse(
+        { error: err?.message || 'Error al guardar pasaporte en D1', code: 'D1_WRITE_ERROR' },
+        500
+      );
+    }
   }
 
   // ---------------- ANALYTICS & EXPORT ----------------
