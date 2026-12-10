@@ -1,6 +1,6 @@
 # DOSSIER DE PROYECTO · ANIDA RECUERDOS (TURISMO INTELIGENTE & ECONOMÍA CIRCULAR)
 Postulación Fondos Públicos / Alianzas Municipales (CORFO · SERNATUR · Gobiernos Regionales)
-Versión documental: 2026.12.10
+Versión documental: 2026.12.10 · Cloud D1 Sync
 
 ## 1. RESUMEN EJECUTIVO (ONE-PAGER)
 ANIDA Recuerdos es una plataforma de **turismo inteligente físico-digital (Phygital IoT)** que conecta el territorio a través de dos puntos de entrada complementarios:

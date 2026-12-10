@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export const DOCS_VERSION = '2026.12.10';
+export const DOCS_VERSION = '2026.12.10 · Cloud D1 Sync';
 
 export const PITCH_TEXT_CORFO = `# DOSSIER DE PROYECTO · ANIDA RECUERDOS (TURISMO INTELIGENTE & ECONOMÍA CIRCULAR)
 Postulación Fondos Públicos / Alianzas Municipales (CORFO · SERNATUR · Gobiernos Regionales)
@@ -84,6 +84,7 @@ Aplica exclusivamente a rincones que tienen activa la opción **"Es Mini Sitio /
 
 ### D. Administrador Maestro ANIDA (Panel Backend Oculto)
 * **Activación**: Mantener presionado el logo **"ANIDA Recuerdos"** por 1,2 segundos o hacer doble clic sobre él e ingresar la clave maestra.
+* **Indicador de Base de Datos Compartida**: En la parte superior del panel aparece el estado de sincronización (**Cloudflare D1 / Express conectado** o **Solo navegador local** si falta enlazar \`DB\` en Cloudflare Pages) y el botón **"Sincronizar todo a la nube"**, que sube cambios guardados previamente en el navegador actual (ej. rincones nuevos o editados antes de activar la base de datos) hacia el servidor compartido sin sobrescribirlos.
 * **Pestañas del Panel**:
   1. **Links NFC y Sitios**: Crear sitios/eventos (con autocompletado OpenStreetMap + Wikipedia), generar URLs de chip NFC, Guía Simple, Configurador y Portal Dueño, copiar enlaces, grabar chips vía Web NFC (Chrome Android), exportar links CSV y **Descargar ZIP Fuente** actualizado.
   2. **Métricas y Rastreo**: Observatorio con filtro por destino, mapa de orígenes vs calor por sector, desglose entre **Visitantes Solo Guía** y **Compradores de Álbum**, registro de visitantes con filtro de segmento y exportación **CSV**.
@@ -102,10 +103,12 @@ Versión documental: ${DOCS_VERSION}
   * \`exifreader\`: Extracción automática de GPS (\`GPSLatitude\`, \`GPSLongitude\`) y fecha (\`DateTimeOriginal\`) al subir fotos.
   * Canvas API HTML5: Detección de orientación (\`landscape\`, \`portrait\`, \`square\`) y compresión progresiva a máx. 1400px JPEG.
 * **Códigos QR & Empaquetado**: \`qrcode\` (PNG vectorial para vitrina y tarjetas 9:16), \`jszip\` (empaquetado completo en tiempo real del proyecto y documentación).
+* **Backend en Producción (Cloudflare Pages Functions + D1)**: Router serverless en \`/functions/api/[[path]].ts\` conectado a base SQLite distribuida **Cloudflare D1** (\`env.DB\`), con configuración en \`wrangler.toml\` y esquema inicial en \`schema.sql\`.
 * **Backend en Desarrollo / Self-Hosted**: Node.js + Express + Vite Middleware (\`server.ts\`, puerto \`3000\`), ejecutado con \`tsx server.ts\`.
 
 ## 2. ARQUITECTURA FRONTEND (COMPONENTES PRINCIPALES)
-* \`src/App.tsx\`: Enrutador de parámetros URL (\`?lugar=\`, \`?guia=\`, \`?rincon=\`, \`?checkin=1\`, \`?portal=1\`, \`?configurador=1\`, \`?owner=1\`, \`?orden=\`), gestor de estado global, álbum multimedia, persistencia de \`chosenNextSpotId\` por cápsula (\`anida_next_spot:<capsuleId>\`) y desbloqueos (\`anida_unlocked_spots:<capsuleId>\`).
+* \`src/App.tsx\`: Enrutador de parámetros URL (\`?lugar=\`, \`?guia=\`, \`?rincon=\`, \`?checkin=1\`, \`?portal=1\`, \`?configurador=1\`, \`?owner=1\`, \`?orden=\`), gestor de estado global, álbum multimedia, verificación de salud del backend (\`checkBackendHealth\`), migración no destructiva hacia la nube (\`syncLocalDataToCloud\`), persistencia de \`chosenNextSpotId\` por cápsula (\`anida_next_spot:<capsuleId>\`) y desbloqueos (\`anida_unlocked_spots:<capsuleId>\`).
+* \`src/utils/apiFallback.ts\`: Capa de resiliencia y sincronización. Mantiene caché en \`localStorage\` para lectura offline/fallback y provee \`checkBackendHealth()\` + \`syncLocalDataToCloud()\` para fusionar automáticamente o bajo demanda (botón **"Sincronizar todo a la nube"**) cualquier cambio creado localmente antes de conectar la base de datos D1.
 * \`src/components/SimpleGuideView.tsx\`: Vista de Guía Simple y Pasaporte sin subida de fotos. Coordina el banner de próximo destino elegido/sugerido, filtros (\`all\`, \`unlocked\`, \`locked\`), mapa interactivo y tarjetas con todos los datos del rincón visibles previo a la visita.
 * \`src/components/GuideSpotsMap.tsx\`: Mapa interactivo Leaflet + Inspector lateral de datos completos del rincón (foto, categoría, GPS, descripción, mejor horario, tip de foto, recompensa QR, contacto del local, TikTok, Maps/Waze y botón de elección de próximo destino).
 * \`src/components/VisitorPassportModal.tsx\`: Registro e identificación del visitante con segmentación explícita \`VisitorSegmentType\` (\`guia_visitante\` | \`comprador_album\`) y código de álbum opcional; sincroniza visitas previas, destino elegido y guía de paradas pendientes.
@@ -115,8 +118,10 @@ Versión documental: ${DOCS_VERSION}
 * \`src/components/AnalyticsDashboard.tsx\`: Observatorio territorial con filtros por destino y por segmento de visitante, KPIs diferenciados (\`guideOnlyVisitorsCount\`, \`albumBuyersCount\`, \`totalGuideCheckins\`), mapa Leaflet de orígenes/calor y tabla exportable.
 * \`src/components/AdminManualAndPitch.tsx\` + \`src/data/documentationContent.ts\`: Fuente única de verdad para Pitch CORFO, Manual de Uso, Manual Técnico y Guía Operacional.
 
-## 3. CONTRATO DE BACKEND & API REST (\`server.ts\`)
-Todos los endpoints cuentan con fallback automático en navegador mediante \`src/utils/apiFallback.ts\` (\`localStorage\`) en caso de despliegue estático sin backend:
+## 3. CONTRATO DE BACKEND & API REST (\`server.ts\` y \`functions/api/[[path]].ts\`)
+Ambos backends exponen exactamente el mismo contrato \`/api/*\`; si el despliegue en Cloudflare aún no tiene \`DB\` enlazado, \`functions/api/[[path]].ts\` responde \`503 D1_NOT_BOUND\` y \`src/utils/apiFallback.ts\` resguarda temporalmente en \`localStorage\`:
+* **Salud y Conectividad**:
+  * \`GET /api/health\`: Retorna \`{ ok: true, backend: 'cloudflare-d1' | 'express', dbBound: boolean }\` para validar sincronización multiusuario real.
 * **Cápsulas / Destinos**:
   * \`GET /api/capsules\`, \`POST /api/capsules\`, \`DELETE /api/capsules/:id\`
 * **Rincones Ocultos & Mini Sitios**:
@@ -131,33 +136,30 @@ Todos los endpoints cuentan con fallback automático en navegador mediante \`src
 * **Analíticas y Exportaciones**:
   * \`GET /api/analytics/summary\`, \`POST /api/analytics/event\`, \`POST /api/analytics/magnet-location\`
   * \`GET /api/analytics/export.csv\`: CSV UTF-8 BOM con sectores, orígenes y visitantes segmentados (\`TipoUsuario\`, \`CodigoAlbum\`).
-  * \`GET /api/export-source-zip\`: Empaqueta todo el proyecto actualizado e inyecta automáticamente la carpeta \`docs/\` con los manuales vigentes, \`README.md\` y \`CLOUDFLARE_DEPLOY.md\`.
+  * \`GET /api/export-source-zip\`: Empaqueta todo el proyecto actualizado (incluyendo \`functions/\`, \`schema.sql\` y \`wrangler.toml\`) e inyecta automáticamente la carpeta \`docs/\` con los manuales vigentes, \`README.md\` y \`CLOUDFLARE_DEPLOY.md\`.
 
-## 4. PERSISTENCIA ACTUAL & ESQUEMA SQL / CLOUDFLARE D1
+## 4. PERSISTENCIA MULTI-CUENTA (CLOUDFLARE D1) & DESARROLLO
+* **Producción Multiusuario (\`functions/api/[[path]].ts\` + \`schema.sql\`)**:
+  * Tablas en Cloudflare D1 (\`env.DB\`): \`meta_flags\`, \`capsules\`, \`hidden_spots\`, \`spot_categories\`, \`guide_visitors\` y \`analytics_state\`.
+  * Las tablas y semillas iniciales (\`seeded_v1\`) se auto-inicializan en el primer request sin pasos manuales obligatorios, aunque también se incluye \`schema.sql\` en la raíz del proyecto.
+  * **Enlace requerido en Cloudflare Pages**: \`Workers & Pages -> tu proyecto -> Settings -> Functions -> D1 database bindings -> Variable name: DB\`.
 * **Persistencia Local en Desarrollo (\`server.ts\`)**:
-  * \`.anida-spots.json\` (rincones y categorías)
-  * \`.anida-visitors.json\` (visitantes registrados de guía y compradores de álbum)
-  * \`.anida-analytics.json\` (eventos de telemetría y registro de imanes)
-* **Esquema SQL recomendado para migración a Cloudflare D1**:
+  * \`.anida-spots.json\`, \`.anida-visitors.json\` y \`.anida-analytics.json\`.
+* **Esquema SQL vigente (\`schema.sql\` para Cloudflare D1)**:
 \`\`\`sql
+CREATE TABLE IF NOT EXISTS meta_flags (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS capsules (
   id TEXT PRIMARY KEY,
   mode TEXT NOT NULL DEFAULT 'turismo',
   code TEXT NOT NULL,
   title TEXT NOT NULL,
   location_name TEXT NOT NULL,
-  cover_image TEXT,
-  spotify_url TEXT,
-  owner_name TEXT,
-  owner_phone TEXT,
-  owner_email TEXT,
-  owner_website TEXT,
-  pin TEXT NOT NULL DEFAULT '1234',
-  max_photos INTEGER DEFAULT 30,
-  max_videos INTEGER DEFAULT 5,
-  infographic_json TEXT,
-  memories_json TEXT,
-  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  data_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS hidden_spots (
@@ -165,47 +167,32 @@ CREATE TABLE IF NOT EXISTS hidden_spots (
   capsule_id TEXT NOT NULL,
   name TEXT NOT NULL,
   category TEXT NOT NULL,
-  description TEXT,
-  photo_tip TEXT,
-  best_time TEXT,
-  image_url TEXT,
-  tiktok_url TEXT,
-  latitude REAL,
-  longitude REAL,
-  has_mini_site INTEGER DEFAULT 0,
-  owner_name TEXT,
-  owner_phone TEXT,
-  owner_email TEXT,
-  owner_website TEXT,
-  checkins_count INTEGER DEFAULT 0,
-  checkin_reward TEXT,
-  recent_checkins_json TEXT,
-  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  has_mini_site INTEGER NOT NULL DEFAULT 0,
+  data_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS spot_categories (
+  category TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  best_time TEXT NOT NULL,
+  photo_tip TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS guide_visitors (
   visitor_id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  email TEXT,
-  phone TEXT,
-  origin_city TEXT,
+  email TEXT NOT NULL DEFAULT '',
   visitor_type TEXT NOT NULL DEFAULT 'guia_visitante',
-  album_code TEXT,
   capsule_id TEXT NOT NULL,
-  visited_spot_ids_json TEXT,
-  registered_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  data_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS analytics_events (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  type TEXT NOT NULL,
-  capsule_id TEXT NOT NULL,
-  spot_id TEXT,
-  memory_id TEXT,
-  visitor_id TEXT,
-  client_tz TEXT,
-  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+CREATE TABLE IF NOT EXISTS analytics_state (
+  id TEXT PRIMARY KEY,
+  data_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 \`\`\`
 
@@ -248,9 +235,10 @@ Versión documental: ${DOCS_VERSION}
    * Verá el beneficio del comercio y el acceso al mapa interactivo para elegir su siguiente parada en la comuna.
    * El dueño verá aumentar su contador de visitas en vivo diferenciando si es visitante de **Guía** o **Comprador Álbum**.
 
-## PASO 5: MONITOREO TERRITORIAL Y RESPALDO EN ZIP
+## PASO 5: MONITOREO TERRITORIAL, SINCRONIZACIÓN D1 Y RESPALDO EN ZIP
 1. Entra a **"Métricas y Rastreo"** para revisar escaneos reales, mapa de procedencia, embudo de **Solo Guía vs. Compradores de Álbum** y descargar el reporte **CSV** para reportes municipales o CORFO.
-2. Cada vez que se realicen cambios o antes de respaldar/desplegar a producción, ve a **"Links NFC y Sitios"** y presiona **"Descargar ZIP Fuente"** para obtener el paquete completo con código actualizado y todos los manuales en \`docs/\`.`;
+2. Verifica en el banner superior del Panel Admin que la **Base de datos compartida (Cloudflare D1)** esté conectada para que cualquier rincón nuevo o editado sea visible desde cualquier cuenta o teléfono en terreno. Si realizaste cambios antes de conectar D1 en Cloudflare Pages, abre el panel desde el navegador original y presiona **"Sincronizar todo a la nube"**.
+3. Cada vez que se realicen cambios o antes de respaldar/desplegar a producción, ve a **"Links NFC y Sitios"** y presiona **"Descargar ZIP Fuente"** para obtener el paquete completo con código actualizado, \`functions/\`, \`schema.sql\`, \`wrangler.toml\` y todos los manuales en \`docs/\`.`;
 
 export const README_EXPORT_MD = `# ANIDA Recuerdos · Plataforma Phygital NFC, Guía Pasaporte & Mini Sitios QR
 
@@ -260,6 +248,7 @@ Versión documental: ${DOCS_VERSION}
 - **Álbum NFC del Imán (\`/?lugar=<id>\`)**: Mosaico adaptable, formato original, presentación, mapa cronológico/geográfico con extracción EXIF, Soundtrack Spotify y carga de fotos/videos.
 - **Guía Simple y Pasaporte (\`/?guia=<id>\`)**: Mapa interactivo Leaflet (Calles / Satélite) para revisar toda la información de cada rincón y elegir libremente el próximo destino, pasaporte sin subida de fotos de terceros, registro de visitantes con diferenciación entre **Solo Guía** y **Comprador de Álbum**, y vitrina hacia **ANIDA Web**.
 - **Mini Sitios y Check-in QR (\`/?rincon=<id>&checkin=1\`)**: Exclusivo para rincones habilitados como Mini Sitio, con desbloqueo de sellos, beneficios locales, panel del dueño (\`?portal=1\`) y QR imprimible.
+- **Persistencia Compartida Multiusuario (Cloudflare Pages Functions + D1)**: API serverless \`functions/api/[[path]].ts\` + esquema \`schema.sql\` para que cualquier cambio publicado en el admin se refleje inmediatamente en todas las cuentas, navegadores y teléfonos.
 - **Observatorio de Métricas y Configurador (\`ANIDA2026\`)**: Creación de sitios con OpenStreetMap + Wikipedia, gestión de rincones, analíticas segmentadas y exportación CSV/ZIP.
 
 ## Documentación incluida en \`docs/\`
@@ -276,20 +265,33 @@ npm run dev
 El servidor inicia en \`http://localhost:3000\`.
 `;
 
-export const CLOUDFLARE_DEPLOY_EXPORT_MD = `# ANIDA Recuerdos · Guía de Despliegue y Migración (Producción)
+export const CLOUDFLARE_DEPLOY_EXPORT_MD = `# ANIDA Recuerdos · Guía de Despliegue Multiusuario (Cloudflare Pages + D1)
 
 Versión documental: ${DOCS_VERSION}
 
-## Opción 1: Despliegue rápido Frontend + Fallback (Cloudflare Pages)
-1. Sube este código (extraído de \`anida-recuerdos-source.zip\`) a tu repositorio en GitHub.
-2. Conecta el repositorio en **Cloudflare Pages**.
-3. Configura:
+## 1. Despliegue en Cloudflare Pages con Base de Datos Compartida (D1)
+El proyecto incluye el backend serverless completo en \`functions/api/[[path]].ts\`, la configuración en \`wrangler.toml\` y el esquema SQL en \`schema.sql\`.
+
+1. Sube este código (extraído de \`anida-recuerdos-source.zip\`, asegurándote de incluir la carpeta \`functions/\`, \`schema.sql\` y \`wrangler.toml\`) a tu repositorio en GitHub.
+2. En **Cloudflare Dashboard -> Workers & Pages**, conecta el repositorio en tu proyecto Pages (\`anida-recuerdos-nfc\`) con:
    - **Build command**: \`npm run build\`
    - **Output directory**: \`dist\`
-4. La aplicación funcionará en modo SPA con almacenamiento resiliente en \`localStorage\` si aún no conectas Workers/D1.
+3. **Conectar tu base de datos D1 (Paso clave para que los cambios se vean en todas las cuentas y teléfonos)**:
+   - Ve a **Workers & Pages -> tu proyecto -> Settings -> Functions** (o *Bindings*).
+   - En **D1 database bindings**, haz clic en **Add binding**:
+     - **Variable name**: \`DB\` (exactamente en mayúsculas \`DB\`)
+     - **D1 database**: selecciona tu base de datos creada (o crea una nueva desde *Storage & Databases -> D1 SQL Database*).
+   - Guarda y ejecuta un **Retry deployment** (o realiza un nuevo push) para que el Worker tome el enlace \`DB\`.
+4. (Opcional) Las tablas y datos iniciales se crean automáticamente en la primera petición API; si deseas precargar tablas por consola puedes ejecutar \`schema.sql\` desde la pestaña *Console* de tu D1 en Cloudflare.
 
-## Opción 2: Servidor Full-Stack Node.js (\`server.ts\`)
+## 2. Migrar cambios ya guardados en tu navegador (localStorage -> D1)
+Si agregaste o editaste rincones (ej. comercios nuevos o Mini Sitios) antes de conectar \`DB\`, esos cambios quedaron en el \`localStorage\` de ese navegador:
+1. Abre la web desplegada desde ese mismo navegador/cuenta donde hiciste los cambios.
+2. Ingresa al Panel Admin (mantén presionado el logo **ANIDA Recuerdos** e ingresa \`ANIDA2026\`).
+3. Verifica que el banner indique **Cloudflare D1 conectado** y presiona **"Sincronizar todo a la nube"** (o espera la sincronización automática al cargar).
+4. Desde ese momento, cualquier otra cuenta de Chrome o teléfono verá exactamente los mismos lugares y cambios.
+
+## 3. Servidor Full-Stack Node.js (\`server.ts\`, desarrollo local)
 - Ejecución en desarrollo: \`npm run dev\` (\`tsx server.ts\`, puerto \`3000\`).
 - Persistencia JSON en desarrollo: \`.anida-spots.json\`, \`.anida-visitors.json\` y \`.anida-analytics.json\`.
-- Para producción con Workers + Cloudflare D1 + R2, consulta el esquema SQL actualizado en \`docs/ANIDA_MANUAL_TECNICO_FRONT_BACK.md\`.
 `;

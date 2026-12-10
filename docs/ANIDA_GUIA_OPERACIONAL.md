@@ -1,6 +1,6 @@
 # GUÍA OPERACIONAL PASO A PASO (DEL TALLER AL TERRITORIO)
 Protocolo de Creación de Destinos, Grabación NFC, Mini Sitios QR y Seguimiento
-Versión documental: 2026.12.10
+Versión documental: 2026.12.10 · Cloud D1 Sync
 
 ## PASO 1: CREAR EL DESTINO Y SUS ENLACES EN EL PANEL
 1. Ingresa a la plataforma y abre el panel maestro manteniendo presionado el logo **"ANIDA Recuerdos"** (clave: `ANIDA2026`).
@@ -32,6 +32,7 @@ Versión documental: 2026.12.10
    * Verá el beneficio del comercio y el acceso al mapa interactivo para elegir su siguiente parada en la comuna.
    * El dueño verá aumentar su contador de visitas en vivo diferenciando si es visitante de **Guía** o **Comprador Álbum**.
 
-## PASO 5: MONITOREO TERRITORIAL Y RESPALDO EN ZIP
+## PASO 5: MONITOREO TERRITORIAL, SINCRONIZACIÓN D1 Y RESPALDO EN ZIP
 1. Entra a **"Métricas y Rastreo"** para revisar escaneos reales, mapa de procedencia, embudo de **Solo Guía vs. Compradores de Álbum** y descargar el reporte **CSV** para reportes municipales o CORFO.
-2. Cada vez que se realicen cambios o antes de respaldar/desplegar a producción, ve a **"Links NFC y Sitios"** y presiona **"Descargar ZIP Fuente"** para obtener el paquete completo con código actualizado y todos los manuales en `docs/`.
+2. Verifica en el banner superior del Panel Admin que la **Base de datos compartida (Cloudflare D1)** esté conectada para que cualquier rincón nuevo o editado sea visible desde cualquier cuenta o teléfono en terreno. Si realizaste cambios antes de conectar D1 en Cloudflare Pages, abre el panel desde el navegador original y presiona **"Sincronizar todo a la nube"**.
+3. Cada vez que se realicen cambios o antes de respaldar/desplegar a producción, ve a **"Links NFC y Sitios"** y presiona **"Descargar ZIP Fuente"** para obtener el paquete completo con código actualizado, `functions/`, `schema.sql`, `wrangler.toml` y todos los manuales en `docs/`.

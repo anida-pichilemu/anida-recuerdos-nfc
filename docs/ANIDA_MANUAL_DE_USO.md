@@ -1,5 +1,5 @@
 # MANUAL DE USO · ANIDA RECUERDOS (FRENTE AL USUARIO Y ADMINISTRACIÓN)
-Versión documental: 2026.12.10
+Versión documental: 2026.12.10 · Cloud D1 Sync
 
 ## 1. PERFILES DE USUARIO EN LA PLATAFORMA
 
@@ -38,6 +38,7 @@ Aplica exclusivamente a rincones que tienen activa la opción **"Es Mini Sitio /
 
 ### D. Administrador Maestro ANIDA (Panel Backend Oculto)
 * **Activación**: Mantener presionado el logo **"ANIDA Recuerdos"** por 1,2 segundos o hacer doble clic sobre él e ingresar la clave maestra.
+* **Indicador de Base de Datos Compartida**: En la parte superior del panel aparece el estado de sincronización (**Cloudflare D1 / Express conectado** o **Solo navegador local** si falta enlazar `DB` en Cloudflare Pages) y el botón **"Sincronizar todo a la nube"**, que sube cambios guardados previamente en el navegador actual (ej. rincones nuevos o editados antes de activar la base de datos) hacia el servidor compartido sin sobrescribirlos.
 * **Pestañas del Panel**:
   1. **Links NFC y Sitios**: Crear sitios/eventos (con autocompletado OpenStreetMap + Wikipedia), generar URLs de chip NFC, Guía Simple, Configurador y Portal Dueño, copiar enlaces, grabar chips vía Web NFC (Chrome Android), exportar links CSV y **Descargar ZIP Fuente** actualizado.
   2. **Métricas y Rastreo**: Observatorio con filtro por destino, mapa de orígenes vs calor por sector, desglose entre **Visitantes Solo Guía** y **Compradores de Álbum**, registro de visitantes con filtro de segmento y exportación **CSV**.

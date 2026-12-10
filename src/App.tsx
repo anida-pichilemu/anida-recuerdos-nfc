@@ -52,6 +52,8 @@ import {
   Globe,
   UserPlus,
   UserCheck,
+  Database,
+  RefreshCw,
 } from 'lucide-react';
 import {
   UserRole,
@@ -86,6 +88,9 @@ import SimpleGuideView from './components/SimpleGuideView';
 import VisitorPassportModal from './components/VisitorPassportModal';
 import { DEFAULT_CAPSULES, DEFAULT_HIDDEN_SPOTS } from './data/seedData';
 import {
+  BackendHealthStatus,
+  CLOUD_MIGRATED_KEY,
+  checkBackendHealth,
   deleteLocalCapsule,
   deleteLocalSpot,
   fetchApiJson,
@@ -95,6 +100,7 @@ import {
   saveLocalCapsules,
   saveLocalSpots,
   saveVisitorProfile,
+  syncLocalDataToCloud,
   upsertLocalCapsule,
   upsertLocalSpot,
 } from './utils/apiFallback';
@@ -304,6 +310,9 @@ export default function App() {
 
   const [spotCapsuleId, setSpotCapsuleId] = useState<string>('pichilemu-042');
   const [confirmDeleteSpotId, setConfirmDeleteSpotId] = useState<string | null>(null);
+  const [backendHealth, setBackendHealth] = useState<BackendHealthStatus | null>(null);
+  const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
+  const [cloudSyncNotice, setCloudSyncNotice] = useState<string>('');
 
   const getVisitorId = () => {
     try {
@@ -393,20 +402,56 @@ export default function App() {
     }
 
     const loadData = async () => {
+      const [health, apiCaps, apiSpots] = await Promise.all([
+        checkBackendHealth(),
+        fetchApiJson<MagnetCapsule[]>('/api/capsules'),
+        fetchApiJson<HiddenSpot[]>('/api/hidden-spots'),
+      ]);
+      setBackendHealth(health);
+
       let loadedCapsules: MagnetCapsule[] = [];
       let loadedSpots: HiddenSpot[] | null = null;
 
-      const apiCaps = await fetchApiJson<MagnetCapsule[]>('/api/capsules');
-      if (Array.isArray(apiCaps) && apiCaps.length > 0) {
-        loadedCapsules = apiCaps;
-        saveLocalCapsules(apiCaps);
-      } else {
-        loadedCapsules = loadLocalCapsules();
-        if (loadedCapsules.length === 0) {
-          loadedCapsules = DEFAULT_CAPSULES;
+      const hasCloudDb = health.ok && health.dbBound;
+      const alreadyMigrated = (() => {
+        try {
+          return Boolean(localStorage.getItem(CLOUD_MIGRATED_KEY));
+        } catch {
+          return true;
         }
-        saveLocalCapsules(loadedCapsules);
+      })();
+
+      if (hasCloudDb && Array.isArray(apiCaps) && Array.isArray(apiSpots) && !alreadyMigrated) {
+        const synced = await syncLocalDataToCloud(apiCaps, apiSpots);
+        loadedCapsules = synced.capsules.length > 0 ? synced.capsules : apiCaps;
+        loadedSpots = synced.spots;
+        if (synced.pushedSpots > 0 || synced.pushedCapsules > 0) {
+          setCloudSyncNotice(
+            `Se sincronizaron ${synced.pushedCapsules} sitio(s) y ${synced.pushedSpots} rincón(es) locales a la base de datos compartida.`
+          );
+        }
+      } else {
+        if (Array.isArray(apiCaps) && apiCaps.length > 0) {
+          loadedCapsules = apiCaps;
+        } else {
+          loadedCapsules = loadLocalCapsules();
+          if (loadedCapsules.length === 0) {
+            loadedCapsules = DEFAULT_CAPSULES;
+          }
+        }
+
+        if (Array.isArray(apiSpots)) {
+          loadedSpots = apiSpots;
+        } else {
+          loadedSpots = loadLocalSpots();
+          if (!Array.isArray(loadedSpots) || loadedSpots.length === 0) {
+            loadedSpots = DEFAULT_HIDDEN_SPOTS;
+          }
+        }
       }
+
+      saveLocalCapsules(loadedCapsules);
+      saveLocalSpots(loadedSpots);
 
       setCapsules(loadedCapsules);
       const targetCapsuleId = urlLugar || urlGuia;
@@ -425,17 +470,6 @@ export default function App() {
         setActiveView('guide');
       }
 
-      const apiSpots = await fetchApiJson<HiddenSpot[]>('/api/hidden-spots');
-      if (Array.isArray(apiSpots)) {
-        loadedSpots = apiSpots;
-        saveLocalSpots(apiSpots);
-      } else {
-        loadedSpots = loadLocalSpots();
-        if (!Array.isArray(loadedSpots) || loadedSpots.length === 0) {
-          loadedSpots = DEFAULT_HIDDEN_SPOTS;
-        }
-        saveLocalSpots(loadedSpots);
-      }
       setHiddenSpots(loadedSpots);
 
       if (urlRincon && Array.isArray(loadedSpots)) {
@@ -1266,6 +1300,103 @@ export default function App() {
               Cerrar panel
             </button>
           </div>
+
+          {/* Admin-only Shared Database & Cross-Account Sync Status */}
+          {backendHealth && (
+            <div
+              className={`rounded-xl px-3.5 py-2.5 border flex flex-wrap items-center justify-between gap-2.5 text-[11px] ${
+                backendHealth.ok && backendHealth.dbBound
+                  ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-200'
+                  : 'bg-amber-950/70 border-amber-600/60 text-amber-200'
+              }`}
+            >
+              <div className="flex items-start sm:items-center gap-2 min-w-0">
+                <Database
+                  className={`w-4 h-4 shrink-0 mt-0.5 sm:mt-0 ${
+                    backendHealth.ok && backendHealth.dbBound
+                      ? 'text-emerald-400'
+                      : 'text-amber-400'
+                  }`}
+                />
+                <div className="space-y-0.5">
+                  {backendHealth.ok && backendHealth.dbBound ? (
+                    <p>
+                      <strong className="text-white">
+                        Base de datos compartida activa (
+                        {backendHealth.backend === 'cloudflare-d1'
+                          ? 'Cloudflare D1'
+                          : 'Servidor Express'}
+                        ):
+                      </strong>{' '}
+                      Todos los sitios, rincones y cambios se guardan en la nube y se ven en cualquier cuenta o dispositivo.
+                    </p>
+                  ) : (
+                    <p>
+                      <strong className="text-white">
+                        Modo local del navegador (sin base de datos D1 conectada):
+                      </strong>{' '}
+                      Los cambios actuales solo se ven en esta cuenta/navegador. En Cloudflare Pages ve a{' '}
+                      <span className="font-mono text-amber-300">
+                        Settings → Functions → D1 database bindings
+                      </span>{' '}
+                      y agrega la variable <span className="font-mono text-amber-300">DB</span> apuntando a tu base D1.
+                    </p>
+                  )}
+                  {cloudSyncNotice && (
+                    <p className="text-emerald-300 font-semibold">{cloudSyncNotice}</p>
+                  )}
+                </div>
+              </div>
+
+              {backendHealth.ok && backendHealth.dbBound && (
+                <button
+                  type="button"
+                  disabled={isSyncingCloud}
+                  onClick={async () => {
+                    setIsSyncingCloud(true);
+                    setCloudSyncNotice('');
+                    try {
+                      const serverCaps = (await fetchApiJson<MagnetCapsule[]>('/api/capsules')) || [];
+                      const serverSpots = (await fetchApiJson<HiddenSpot[]>('/api/hidden-spots')) || [];
+                      // Push current React state + localStorage items up to the shared DB
+                      let pushedS = 0;
+                      let pushedC = 0;
+                      for (const cap of capsules) {
+                        const res = await fetchApiJson<{ success: boolean }>('/api/capsules', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify(cap),
+                        });
+                        if (res?.success) pushedC += 1;
+                      }
+                      for (const sp of hiddenSpots) {
+                        const res = await fetchApiJson<{ success: boolean }>('/api/hidden-spots', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify(sp),
+                        });
+                        if (res?.success) pushedS += 1;
+                      }
+                      const extra = await syncLocalDataToCloud(serverCaps, serverSpots);
+                      setCapsules(extra.capsules);
+                      setHiddenSpots(extra.spots);
+                      saveLocalCapsules(extra.capsules);
+                      saveLocalSpots(extra.spots);
+                      setCloudSyncNotice(
+                        `Sincronización completa: ${Math.max(pushedC, extra.pushedCapsules)} sitio(s) y ${Math.max(pushedS, extra.pushedSpots)} rincón(es) en la base compartida.`
+                      );
+                    } finally {
+                      setIsSyncingCloud(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingCloud ? 'Sincronizando...' : 'Sincronizar todo a la nube'}</span>
+                </button>
+              )}
+            </div>
+          )}
 
           {adminTab === 'links' ? (
             <NfcLinkCreator

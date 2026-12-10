@@ -13,6 +13,14 @@ export const SPOTS_STORAGE_KEY = 'anida_spots_fallback';
 export const VISITOR_PROFILE_STORAGE_KEY = 'anida_visitor_profile';
 export const LOCAL_VISITORS_LIST_KEY = 'anida_guide_visitors_fallback';
 
+export const CLOUD_MIGRATED_KEY = 'anida_cloud_migrated_v1';
+
+export interface BackendHealthStatus {
+  ok: boolean;
+  backend: 'express' | 'cloudflare-d1' | 'local-only';
+  dbBound: boolean;
+}
+
 /**
  * Performs a fetch and only returns parsed JSON when the server genuinely
  * responded with an OK status AND an application/json Content-Type.
@@ -31,6 +39,133 @@ export async function fetchApiJson<T>(url: string, init?: RequestInit): Promise<
   } catch {
     return null;
   }
+}
+
+export async function checkBackendHealth(): Promise<BackendHealthStatus> {
+  const data = await fetchApiJson<BackendHealthStatus>('/api/health');
+  if (data && typeof data.ok === 'boolean') {
+    return data;
+  }
+  return { ok: false, backend: 'local-only', dbBound: false };
+}
+
+/**
+ * Pushes locally saved spots, capsules, and visitors (created while offline or
+ * before D1 was bound) up to the shared backend database without overwriting them.
+ */
+export async function syncLocalDataToCloud(
+  serverCapsules: MagnetCapsule[],
+  serverSpots: HiddenSpot[]
+): Promise<{
+  pushedCapsules: number;
+  pushedSpots: number;
+  pushedVisitors: number;
+  capsules: MagnetCapsule[];
+  spots: HiddenSpot[];
+}> {
+  let rawCaps: MagnetCapsule[] = [];
+  let rawSpots: HiddenSpot[] = [];
+  try {
+    const cRaw = localStorage.getItem(CAPSULES_STORAGE_KEY);
+    if (cRaw) {
+      const parsed = JSON.parse(cRaw);
+      if (Array.isArray(parsed)) rawCaps = parsed;
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    const sRaw = localStorage.getItem(SPOTS_STORAGE_KEY);
+    if (sRaw) {
+      const parsed = JSON.parse(sRaw);
+      if (Array.isArray(parsed)) rawSpots = parsed;
+    }
+  } catch {
+    // ignore
+  }
+
+  const defaultSpotMap = new Map(DEFAULT_HIDDEN_SPOTS.map((s) => [s.id, JSON.stringify(s)]));
+  const serverSpotMap = new Map(serverSpots.map((s) => [s.id, s]));
+  const mergedSpotsMap = new Map(serverSpots.map((s) => [s.id, s]));
+
+  let pushedSpots = 0;
+  for (const localSpot of rawSpots) {
+    const onServer = serverSpotMap.get(localSpot.id);
+    const defaultJson = defaultSpotMap.get(localSpot.id);
+    const localJson = JSON.stringify(localSpot);
+    const isCustomNew = !onServer && !defaultJson;
+    const isEditedOverUntouchedServer =
+      onServer &&
+      defaultJson &&
+      localJson !== defaultJson &&
+      JSON.stringify(onServer) === defaultJson;
+
+    if (isCustomNew || isEditedOverUntouchedServer) {
+      const res = await fetchApiJson<{ success: boolean; spot?: HiddenSpot }>('/api/hidden-spots', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: localJson,
+      });
+      if (res?.success) {
+        pushedSpots += 1;
+        mergedSpotsMap.set(localSpot.id, res.spot || localSpot);
+      }
+    }
+  }
+
+  const defaultCapMap = new Map(DEFAULT_CAPSULES.map((c) => [c.id, JSON.stringify(c)]));
+  const serverCapMap = new Map(serverCapsules.map((c) => [c.id, c]));
+  const mergedCapsMap = new Map(serverCapsules.map((c) => [c.id, c]));
+
+  let pushedCapsules = 0;
+  for (const localCap of rawCaps) {
+    const onServer = serverCapMap.get(localCap.id);
+    const defaultJson = defaultCapMap.get(localCap.id);
+    const localJson = JSON.stringify(localCap);
+    const isCustomNew = !onServer && !defaultJson;
+    const isEditedOverUntouchedServer =
+      onServer &&
+      defaultJson &&
+      localJson !== defaultJson &&
+      JSON.stringify(onServer) === defaultJson;
+
+    if (isCustomNew || isEditedOverUntouchedServer) {
+      const res = await fetchApiJson<{ success: boolean; capsule?: MagnetCapsule }>('/api/capsules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: localJson,
+      });
+      if (res?.success) {
+        pushedCapsules += 1;
+        mergedCapsMap.set(localCap.id, res.capsule || localCap);
+      }
+    }
+  }
+
+  let pushedVisitors = 0;
+  const localVisitors = loadLocalGuideVisitors();
+  for (const v of localVisitors) {
+    const res = await fetchApiJson<{ success: boolean }>('/api/guide-visitors', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(v),
+    });
+    if (res?.success) pushedVisitors += 1;
+  }
+
+  try {
+    localStorage.setItem(CLOUD_MIGRATED_KEY, new Date().toISOString());
+  } catch {
+    // ignore
+  }
+
+  return {
+    pushedCapsules,
+    pushedSpots,
+    pushedVisitors,
+    capsules: Array.from(mergedCapsMap.values()),
+    spots: Array.from(mergedSpotsMap.values()),
+  };
 }
 
 export const CATEGORIES_STORAGE_KEY = 'anida_spot_category_presets';
