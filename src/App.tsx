@@ -50,6 +50,8 @@ import {
   Eye,
   Briefcase,
   Globe,
+  UserPlus,
+  UserCheck,
 } from 'lucide-react';
 import {
   UserRole,
@@ -62,6 +64,7 @@ import {
   MemoryItem,
   MagnetCapsule,
   AnalyticsEventType,
+  VisitorPassportProfile,
   sortMemoriesForStory,
   parseSpotifyEmbedUrl,
   sanitizeHttpUrl,
@@ -79,6 +82,8 @@ import SiteSupportViewer from './components/SiteSupportViewer';
 import AdminManualAndPitch from './components/AdminManualAndPitch';
 import OwnerVisitorPortal from './components/OwnerVisitorPortal';
 import SpotMiniSiteModal from './components/SpotMiniSiteModal';
+import SimpleGuideView from './components/SimpleGuideView';
+import VisitorPassportModal from './components/VisitorPassportModal';
 import { DEFAULT_CAPSULES, DEFAULT_HIDDEN_SPOTS } from './data/seedData';
 import {
   deleteLocalCapsule,
@@ -86,8 +91,10 @@ import {
   fetchApiJson,
   loadLocalCapsules,
   loadLocalSpots,
+  loadVisitorProfile,
   saveLocalCapsules,
   saveLocalSpots,
+  saveVisitorProfile,
   upsertLocalCapsule,
   upsertLocalSpot,
 } from './utils/apiFallback';
@@ -237,7 +244,17 @@ export default function App() {
   const [selectedStoryIndex, setSelectedStoryIndex] = useState<number | null>(null);
   const [showOwnerVisitorPortal, setShowOwnerVisitorPortal] = useState<boolean>(false);
   const [activeMiniSiteSpot, setActiveMiniSiteSpot] = useState<HiddenSpot | null>(null);
+  const [activeMiniSiteMode, setActiveMiniSiteMode] = useState<'public' | 'owner'>('public');
+  const [activeMiniSiteCanManage, setActiveMiniSiteCanManage] = useState<boolean>(false);
+  const [activeMiniSiteIsCheckin, setActiveMiniSiteIsCheckin] = useState<boolean>(false);
+  const [isWalkinGuideSession, setIsWalkinGuideSession] = useState<boolean>(false);
+  const [unlockedSpotIds, setUnlockedSpotIds] = useState<string[]>([]);
   const [checkinWelcomeMessage, setCheckinWelcomeMessage] = useState<string>('');
+  const [visitorProfile, setVisitorProfile] = useState<VisitorPassportProfile | null>(() =>
+    loadVisitorProfile()
+  );
+  const [showVisitorModal, setShowVisitorModal] = useState<boolean>(false);
+  const [chosenNextSpotId, setChosenNextSpotId] = useState<string | null>(null);
 
   // Edit active user place state
   const [editPlaceName, setEditPlaceName] = useState('');
@@ -344,12 +361,15 @@ export default function App() {
       setRole('propietario');
     }
 
+    const urlRincon = params.get('rincon');
+    const urlGuia = params.get('guia');
+
     const isPortalParam =
       params.get('portal') === '1' ||
       params.get('admin') === '1' ||
       params.get('dueno') === '1';
 
-    if (isPortalParam) {
+    if (isPortalParam && !urlRincon) {
       setIsConfiguratorSession(true);
       setRole('propietario');
       setShowOwnerVisitorPortal(true);
@@ -359,7 +379,7 @@ export default function App() {
       params.get('checkin') === '1' ||
       params.get('visita') === 'qr';
 
-    if (isCheckinParam) {
+    if (isCheckinParam && !urlRincon) {
       setCheckinWelcomeMessage('¡Visita registrada con éxito en el lugar! Bienvenido a ANIDA Recuerdos.');
       setTimeout(() => setCheckinWelcomeMessage(''), 7000);
     }
@@ -389,14 +409,20 @@ export default function App() {
       }
 
       setCapsules(loadedCapsules);
+      const targetCapsuleId = urlLugar || urlGuia;
       const found =
-        (urlLugar ? loadedCapsules.find((c) => c.id === urlLugar) : null) ||
+        (targetCapsuleId ? loadedCapsules.find((c) => c.id === targetCapsuleId) : null) ||
         loadedCapsules.find((c) => c.id === activeTagId) ||
         loadedCapsules[0];
       if (found) {
         setCapsule(found);
         setActiveTagId(found.id);
         setSpotCapsuleId(found.id);
+      }
+
+      if (urlGuia) {
+        setIsWalkinGuideSession(true);
+        setActiveView('guide');
       }
 
       const apiSpots = await fetchApiJson<HiddenSpot[]>('/api/hidden-spots');
@@ -412,10 +438,28 @@ export default function App() {
       }
       setHiddenSpots(loadedSpots);
 
-      const urlRincon = params.get('rincon');
       if (urlRincon && Array.isArray(loadedSpots)) {
         const foundSpot = loadedSpots.find((s) => s.id === urlRincon);
         if (foundSpot) {
+          const spotCapsule = loadedCapsules.find((c) => c.id === foundSpot.capsuleId);
+          if (spotCapsule && !urlLugar && !urlGuia) {
+            setCapsule(spotCapsule);
+            setActiveTagId(spotCapsule.id);
+            setSpotCapsuleId(spotCapsule.id);
+          }
+          if (isPortalParam) {
+            setActiveMiniSiteMode('owner');
+            setActiveMiniSiteCanManage(true);
+            setActiveMiniSiteIsCheckin(false);
+          } else {
+            setActiveMiniSiteMode('public');
+            setActiveMiniSiteCanManage(false);
+            setActiveMiniSiteIsCheckin(isCheckinParam);
+            if (!urlLugar && !isConfiguratorParam) {
+              setIsWalkinGuideSession(true);
+              setActiveView('guide');
+            }
+          }
           setActiveMiniSiteSpot(foundSpot);
         }
       }
@@ -423,6 +467,50 @@ export default function App() {
 
     loadData();
   }, []);
+
+  useEffect(() => {
+    if (!capsule?.id) return;
+    try {
+      const raw = localStorage.getItem(`anida_unlocked_spots:${capsule.id}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      const localIds = Array.isArray(parsed)
+        ? parsed.filter((x) => typeof x === 'string')
+        : [];
+      const profileIds = Array.isArray(visitorProfile?.visitedSpotIds)
+        ? visitorProfile.visitedSpotIds
+        : [];
+      const merged = Array.from(new Set([...localIds, ...profileIds]));
+      if (merged.length > localIds.length) {
+        localStorage.setItem(`anida_unlocked_spots:${capsule.id}`, JSON.stringify(merged));
+      }
+      setUnlockedSpotIds(merged);
+    } catch {
+      setUnlockedSpotIds([]);
+    }
+    try {
+      const savedNext = localStorage.getItem(`anida_next_spot:${capsule.id}`);
+      setChosenNextSpotId(savedNext || null);
+    } catch {
+      setChosenNextSpotId(null);
+    }
+  }, [capsule?.id, visitorProfile?.visitorId]);
+
+  const handleChooseNextSpot = (spotId: string) => {
+    if (!capsule?.id) return;
+    setChosenNextSpotId((prev) => {
+      const next = prev === spotId ? null : spotId;
+      try {
+        if (next) {
+          localStorage.setItem(`anida_next_spot:${capsule.id}`, next);
+        } else {
+          localStorage.removeItem(`anida_next_spot:${capsule.id}`);
+        }
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  };
 
   // Sync active capsule fields
   useEffect(() => {
@@ -1253,7 +1341,7 @@ export default function App() {
           </button>
 
           <nav className="flex items-center gap-4 md:gap-6 text-xs md:text-sm font-medium text-stone-600 overflow-x-auto">
-            {capsule && (
+            {!isWalkinGuideSession && capsule && (
               <button
                 type="button"
                 onClick={() => setActiveView('home')}
@@ -1266,23 +1354,39 @@ export default function App() {
                 Álbum actual
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setActiveView('keychain')}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-stone-950 py-1 flex items-center gap-1.5 ${
-                activeView === 'keychain'
-                  ? 'text-[#6b4c31] font-bold underline decoration-[#7a5839] decoration-2 underline-offset-8'
-                  : ''
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5 text-stone-500" />
-              <span>Mis Lugares ({capsules.length})</span>
-            </button>
+            {capsule && (
+              <button
+                type="button"
+                onClick={() => setActiveView('guide')}
+                className={`whitespace-nowrap shrink-0 transition-colors hover:text-stone-950 py-1 flex items-center gap-1.5 ${
+                  activeView === 'guide'
+                    ? 'text-teal-800 font-bold underline decoration-teal-700 decoration-2 underline-offset-8'
+                    : ''
+                }`}
+              >
+                <Compass className="w-3.5 h-3.5 text-teal-700" />
+                <span>Guía y Pasaporte</span>
+              </button>
+            )}
+            {!isWalkinGuideSession && (
+              <button
+                type="button"
+                onClick={() => setActiveView('keychain')}
+                className={`whitespace-nowrap shrink-0 transition-colors hover:text-stone-950 py-1 flex items-center gap-1.5 ${
+                  activeView === 'keychain'
+                    ? 'text-[#6b4c31] font-bold underline decoration-[#7a5839] decoration-2 underline-offset-8'
+                    : ''
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5 text-stone-500" />
+                <span>Mis Lugares ({capsules.length})</span>
+              </button>
+            )}
             <a
               href="https://anida-web.anida-pichilemu.workers.dev/"
               target="_blank"
               rel="noreferrer"
-              className="hidden sm:inline-flex items-center gap-1 whitespace-nowrap shrink-0 hover:text-stone-950 transition-colors py-1"
+              className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 hover:text-stone-950 transition-colors py-1"
             >
               <span>ANIDA web</span>
               <ExternalLink className="w-3.5 h-3.5 text-stone-400" />
@@ -1290,22 +1394,50 @@ export default function App() {
           </nav>
 
           <div className="shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveView('home');
-                setGalleryLayout('spots');
-                setIsSlideshowPlaying(false);
-              }}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 whitespace-nowrap shrink-0 min-h-[40px] ${
-                activeView === 'home' && galleryLayout === 'spots'
-                  ? 'bg-teal-700 text-white'
-                  : 'bg-stone-950 hover:bg-stone-800 text-white'
-              }`}
-            >
-              <Compass className="w-3.5 h-3.5 text-amber-400" />
-              <span>Rincones ocultos</span>
-            </button>
+            {isWalkinGuideSession ? (
+              <button
+                type="button"
+                onClick={() => setShowVisitorModal(true)}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer ${
+                  visitorProfile
+                    ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                    : 'bg-amber-600 hover:bg-amber-700 text-white'
+                }`}
+              >
+                {visitorProfile ? (
+                  <>
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>
+                      {visitorProfile.visitorType === 'comprador_album'
+                        ? `Mi Álbum · ${visitorProfile.name.split(' ')[0]}`
+                        : `Mi Pasaporte · ${visitorProfile.name.split(' ')[0]}`}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Registrar mi ruta</span>
+                  </>
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView('home');
+                  setGalleryLayout('spots');
+                  setIsSlideshowPlaying(false);
+                }}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 whitespace-nowrap shrink-0 min-h-[40px] ${
+                  activeView === 'home' && galleryLayout === 'spots'
+                    ? 'bg-teal-700 text-white'
+                    : 'bg-stone-950 hover:bg-stone-800 text-white'
+                }`}
+              >
+                <Compass className="w-3.5 h-3.5 text-amber-400" />
+                <span>Rincones ocultos</span>
+              </button>
+            )}
           </div>
         </header>
 
@@ -1747,9 +1879,14 @@ export default function App() {
                             {spot.hasMiniSite && (
                               <button
                                 type="button"
-                                onClick={() => setActiveMiniSiteSpot(spot)}
+                                onClick={() => {
+                                  setActiveMiniSiteMode('public');
+                                  setActiveMiniSiteCanManage(role === 'propietario');
+                                  setActiveMiniSiteIsCheckin(false);
+                                  setActiveMiniSiteSpot(spot);
+                                }}
                                 className="px-2.5 py-2 rounded-xl border border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-900 text-xs font-semibold transition inline-flex items-center justify-center gap-1 min-h-[38px]"
-                                title="Ver mini sitio y QR de check-in"
+                                title="Ver mini sitio y contacto del rincón"
                               >
                                 <Globe className="w-3.5 h-3.5 text-teal-700" />
                                 <span>Mini Sitio</span>
@@ -2209,6 +2346,27 @@ export default function App() {
               )}
             </div>
           </main>
+        )}
+
+        {/* ------------------------------------------------------------------- */}
+        {/* VIEW 2B: SIMPLE PHOTO-FREE GUIDE & PASSPORT (WALK-IN QR VISITORS)   */}
+        {/* ------------------------------------------------------------------- */}
+        {activeView === 'guide' && capsule && (
+          <SimpleGuideView
+            capsule={capsule}
+            spots={capsuleSpots}
+            unlockedSpotIds={unlockedSpotIds}
+            chosenNextSpotId={chosenNextSpotId}
+            visitorProfile={visitorProfile}
+            onChooseNextSpot={handleChooseNextSpot}
+            onOpenRegisterModal={() => setShowVisitorModal(true)}
+            onOpenMiniSite={(sp) => {
+              setActiveMiniSiteMode('public');
+              setActiveMiniSiteCanManage(role === 'propietario' && !isWalkinGuideSession);
+              setActiveMiniSiteIsCheckin(false);
+              setActiveMiniSiteSpot(sp);
+            }}
+          />
         )}
 
         {/* ------------------------------------------------------------------- */}
@@ -2910,6 +3068,19 @@ export default function App() {
         <SpotMiniSiteModal
           spot={activeMiniSiteSpot}
           capsule={capsules.find((c) => c.id === activeMiniSiteSpot.capsuleId) || capsule}
+          initialMode={activeMiniSiteMode}
+          canAccessOwnerPanel={activeMiniSiteCanManage}
+          isCheckinUnlock={activeMiniSiteIsCheckin}
+          isWalkinMode={isWalkinGuideSession}
+          sectorSpotsCount={
+            hiddenSpots.filter((s) => s.capsuleId === activeMiniSiteSpot.capsuleId).length
+          }
+          visitorProfile={visitorProfile}
+          onOpenRegisterModal={() => {
+            setActiveMiniSiteSpot(null);
+            setActiveMiniSiteIsCheckin(false);
+            setShowVisitorModal(true);
+          }}
           onUpdateSpot={(updated) => {
             setHiddenSpots((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
             setActiveMiniSiteSpot(updated);
@@ -2920,7 +3091,80 @@ export default function App() {
               body: JSON.stringify(updated),
             }).catch(() => {});
           }}
-          onClose={() => setActiveMiniSiteSpot(null)}
+          onPassportUpdated={(ids) => {
+            setUnlockedSpotIds(ids);
+            if (chosenNextSpotId && ids.includes(chosenNextSpotId) && capsule?.id) {
+              setChosenNextSpotId(null);
+              try {
+                localStorage.removeItem(`anida_next_spot:${capsule.id}`);
+              } catch {
+                // ignore
+              }
+            }
+            if (visitorProfile) {
+              const merged = Array.from(
+                new Set([...(visitorProfile.visitedSpotIds || []), ...ids])
+              );
+              const updatedProf: VisitorPassportProfile = {
+                ...visitorProfile,
+                visitedSpotIds: merged,
+                updatedAt: new Date().toISOString(),
+              };
+              setVisitorProfile(updatedProf);
+              saveVisitorProfile(updatedProf);
+              fetch('/api/guide-visitors', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(updatedProf),
+              })
+                .then(() => setAnalyticsRefreshSignal((n) => n + 1))
+                .catch(() => {});
+            }
+          }}
+          onOpenSimpleGuide={() => {
+            setActiveMiniSiteSpot(null);
+            setActiveMiniSiteIsCheckin(false);
+            setIsWalkinGuideSession(true);
+            setActiveView('guide');
+          }}
+          onUploadMemoryAtSpot={(sp) => {
+            setActiveMiniSiteSpot(null);
+            handleStartMemoryAtSpot(sp);
+          }}
+          onClose={() => {
+            setActiveMiniSiteSpot(null);
+            setActiveMiniSiteIsCheckin(false);
+          }}
+        />
+      )}
+
+      {showVisitorModal && capsule && (
+        <VisitorPassportModal
+          capsule={capsule}
+          spots={capsuleSpots}
+          unlockedSpotIds={unlockedSpotIds}
+          chosenNextSpotId={chosenNextSpotId}
+          visitorId={getVisitorId()}
+          defaultVisitorType={isWalkinGuideSession ? 'guia_visitante' : 'comprador_album'}
+          existingProfile={visitorProfile}
+          onChooseNextSpot={handleChooseNextSpot}
+          onProfileSaved={(profile, mergedSpotIds) => {
+            setVisitorProfile(profile);
+            setUnlockedSpotIds(mergedSpotIds);
+            try {
+              localStorage.setItem(
+                `anida_unlocked_spots:${capsule.id}`,
+                JSON.stringify(mergedSpotIds)
+              );
+            } catch {
+              // ignore
+            }
+            setAnalyticsRefreshSignal((n) => n + 1);
+          }}
+          onProfileCleared={() => {
+            setVisitorProfile(null);
+          }}
+          onClose={() => setShowVisitorModal(false)}
         />
       )}
 

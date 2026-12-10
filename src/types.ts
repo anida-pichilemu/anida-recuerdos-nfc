@@ -1,10 +1,19 @@
 export type VerticalMode = 'turismo' | 'evento';
 export type UserRole = 'virgen' | 'propietario' | 'visitante';
-export type ActiveView = 'welcome' | 'home' | 'keychain';
+export type ActiveView = 'welcome' | 'home' | 'keychain' | 'guide';
 export type GalleryLayout = 'mosaic' | 'masonry' | 'slideshow' | 'map' | 'spots';
 export type MediaOrientation = 'landscape' | 'portrait' | 'square';
 export type OrientationFilter = 'all' | MediaOrientation;
 export type StorySortMode = 'chronological' | 'geographic' | 'fun' | 'custom';
+
+export type VisitorSegmentType = 'guia_visitante' | 'comprador_album';
+
+export interface SpotCheckinEntry {
+  id: string;
+  timestamp: string;
+  visitorLabel?: string;
+  visitorType?: VisitorSegmentType;
+}
 
 export interface HiddenSpot {
   id: string;
@@ -23,6 +32,8 @@ export interface HiddenSpot {
   ownerEmail?: string;
   ownerWebsite?: string;
   checkinsCount?: number;
+  checkinReward?: string;
+  recentCheckins?: SpotCheckinEntry[];
 }
 
 export type AnalyticsEventType =
@@ -98,6 +109,20 @@ export interface TourismInsight {
   recommendation: string;
 }
 
+export interface VisitorPassportProfile {
+  visitorId: string;
+  name: string;
+  email: string;
+  phone?: string;
+  originCity?: string;
+  visitorType: VisitorSegmentType;
+  albumCode?: string;
+  capsuleId: string;
+  visitedSpotIds: string[];
+  registeredAt: string;
+  updatedAt: string;
+}
+
 export interface AnalyticsSummary {
   generatedAt: string;
   totals: {
@@ -110,11 +135,16 @@ export interface AnalyticsSummary {
     totalSpotViews: number;
     topOriginCity: string;
     topSector: string;
+    registeredVisitorsCount?: number;
+    guideOnlyVisitorsCount?: number;
+    albumBuyersCount?: number;
+    totalGuideCheckins?: number;
   };
   sectors: SectorAnalyticsRow[];
   origins: OriginCityRow[];
   popularSpots: SpotPopularityRow[];
   magnets: MagnetLocationRecord[];
+  registeredVisitors?: VisitorPassportProfile[];
   dailyTrend: Array<{
     date: string;
     label: string;

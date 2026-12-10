@@ -189,6 +189,8 @@ export default function NfcLinkCreator({
   const normalizedBase = normalizeBaseUrl(baseUrl);
   const buildNfcUrl = (id: string) =>
     `${normalizedBase}/?lugar=${encodeURIComponent(id)}`;
+  const buildGuideUrl = (id: string) =>
+    `${normalizedBase}/?guia=${encodeURIComponent(id)}`;
   const buildOwnerUrl = (id: string) =>
     `${normalizedBase}/?lugar=${encodeURIComponent(id)}&configurador=1`;
   const buildPortalUrl = (id: string) =>
@@ -517,7 +519,7 @@ export default function NfcLinkCreator({
   const handleExportCsv = () => {
     const esc = (val: string) => `"${String(val).replace(/"/g, '""')}"`;
     const rows = [
-      'Sitio,Titulo,Codigo,Slug,Modo,Link_Chip_NFC,Link_Configurador_Dueno,Link_Portal_Dueno_QR',
+      'Sitio,Titulo,Codigo,Slug,Modo,Link_Chip_NFC,Link_Guia_Pasaporte,Link_Configurador_Dueno,Link_Portal_Dueno_QR',
       ...capsules.map((c) =>
         [
           esc(c.locationName),
@@ -526,6 +528,7 @@ export default function NfcLinkCreator({
           esc(c.id),
           esc(c.mode),
           esc(buildNfcUrl(c.id)),
+          esc(buildGuideUrl(c.id)),
           esc(buildOwnerUrl(c.id)),
           esc(buildPortalUrl(c.id)),
         ].join(',')
@@ -1285,17 +1288,31 @@ export default function NfcLinkCreator({
                           : 'bg-stone-50 border border-stone-200'
                       }`}
                     >
-                      <div className="min-w-0 w-full space-y-0.5">
-                        <span className={`text-[10px] font-semibold block ${mutedCls}`}>
-                          Link para grabar en chip NFC
-                        </span>
-                        <code
-                          className={`text-[11px] font-mono break-all select-all block leading-relaxed ${
-                            isDark ? 'text-amber-300' : 'text-stone-900'
-                          }`}
-                        >
-                          {nfcUrl}
-                        </code>
+                      <div className="min-w-0 w-full space-y-1">
+                        <div>
+                          <span className={`text-[10px] font-semibold block ${mutedCls}`}>
+                            Link para grabar en chip NFC
+                          </span>
+                          <code
+                            className={`text-[11px] font-mono break-all select-all block leading-relaxed ${
+                              isDark ? 'text-amber-300' : 'text-stone-900'
+                            }`}
+                          >
+                            {nfcUrl}
+                          </code>
+                        </div>
+                        <div>
+                          <span className={`text-[10px] font-semibold block ${mutedCls}`}>
+                            Link Guía Simple Pasaporte (sin subida de fotos)
+                          </span>
+                          <code
+                            className={`text-[11px] font-mono break-all select-all block leading-relaxed ${
+                              isDark ? 'text-teal-300' : 'text-teal-800'
+                            }`}
+                          >
+                            {buildGuideUrl(cap.id)}
+                          </code>
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -1364,6 +1381,31 @@ export default function NfcLinkCreator({
                             <>
                               <MapPin className="w-3 h-3" />
                               <span>Link dueño</span>
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(buildGuideUrl(cap.id), `guide-${cap.id}`)}
+                          title="Copiar link de la Guía Simple Pasaporte (sin subida de fotos)"
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 min-h-[32px] whitespace-nowrap ${
+                            copiedKey === `guide-${cap.id}`
+                              ? 'bg-emerald-600 text-white'
+                              : isDark
+                              ? 'bg-teal-950/70 hover:bg-teal-900/80 text-teal-200 border border-teal-700/60'
+                              : 'bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-300'
+                          }`}
+                        >
+                          {copiedKey === `guide-${cap.id}` ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-300" />
+                              <span>Guía copiada</span>
+                            </>
+                          ) : (
+                            <>
+                              <Compass className="w-3 h-3" />
+                              <span>Guía Pasaporte</span>
                             </>
                           )}
                         </button>

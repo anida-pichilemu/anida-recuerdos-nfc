@@ -1,8 +1,17 @@
 import { DEFAULT_CAPSULES, DEFAULT_HIDDEN_SPOTS } from '../data/seedData';
-import { AnalyticsSummary, HiddenSpot, MagnetCapsule, MemoryItem, haversineKm } from '../types';
+import {
+  AnalyticsSummary,
+  HiddenSpot,
+  MagnetCapsule,
+  MemoryItem,
+  VisitorPassportProfile,
+  haversineKm,
+} from '../types';
 
 export const CAPSULES_STORAGE_KEY = 'anida_capsules_fallback';
 export const SPOTS_STORAGE_KEY = 'anida_spots_fallback';
+export const VISITOR_PROFILE_STORAGE_KEY = 'anida_visitor_profile';
+export const LOCAL_VISITORS_LIST_KEY = 'anida_guide_visitors_fallback';
 
 /**
  * Performs a fetch and only returns parsed JSON when the server genuinely
@@ -397,6 +406,16 @@ export function buildLocalAnalyticsSummary(
     };
   });
 
+  const localVisitors = loadLocalGuideVisitors().filter(
+    (v) => !filterCapsuleId || v.capsuleId === filterCapsuleId
+  );
+  const guideOnlyVisitorsCount = localVisitors.filter(
+    (v) => v.visitorType !== 'comprador_album'
+  ).length;
+  const albumBuyersCount = localVisitors.filter(
+    (v) => v.visitorType === 'comprador_album'
+  ).length;
+
   return {
     generatedAt: new Date().toISOString(),
     totals: {
@@ -409,6 +428,13 @@ export function buildLocalAnalyticsSummary(
       totalSpotViews: sectors.reduce((s, r) => s + r.spotVisits, 0),
       topOriginCity: 'Santiago (RM)',
       topSector: sectors[0]?.sectorName || 'Pichilemu',
+      registeredVisitorsCount: localVisitors.length,
+      guideOnlyVisitorsCount,
+      albumBuyersCount,
+      totalGuideCheckins: localVisitors.reduce(
+        (sum, v) => sum + (v.visitedSpotIds?.length || 0),
+        0
+      ),
     },
     sectors,
     origins: [
@@ -425,6 +451,7 @@ export function buildLocalAnalyticsSummary(
     ],
     popularSpots,
     magnets,
+    registeredVisitors: localVisitors,
     dailyTrend,
     insights: [
       {
@@ -436,4 +463,86 @@ export function buildLocalAnalyticsSummary(
       },
     ],
   };
+}
+
+export function loadVisitorProfile(): VisitorPassportProfile | null {
+  try {
+    const raw = localStorage.getItem(VISITOR_PROFILE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.name === 'string' && parsed.name.trim()) {
+      return {
+        ...parsed,
+        visitorType:
+          parsed.visitorType === 'comprador_album' ? 'comprador_album' : 'guia_visitante',
+      } as VisitorPassportProfile;
+    }
+  } catch {
+    // ignore corrupted profile
+  }
+  return null;
+}
+
+export function saveVisitorProfile(profile: VisitorPassportProfile): void {
+  try {
+    localStorage.setItem(VISITOR_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+    upsertLocalGuideVisitor(profile);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearVisitorProfile(): void {
+  try {
+    localStorage.removeItem(VISITOR_PROFILE_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadLocalGuideVisitors(): VisitorPassportProfile[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_VISITORS_LIST_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.map((v: any) => ({
+          ...v,
+          visitorType:
+            v?.visitorType === 'comprador_album' ? 'comprador_album' : 'guia_visitante',
+        }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function upsertLocalGuideVisitor(profile: VisitorPassportProfile): VisitorPassportProfile[] {
+  const list = loadLocalGuideVisitors();
+  const normalizedEmail = profile.email.trim().toLowerCase();
+  const idx = list.findIndex(
+    (v) =>
+      (normalizedEmail && v.email.trim().toLowerCase() === normalizedEmail) ||
+      v.visitorId === profile.visitorId
+  );
+  const next =
+    idx >= 0
+      ? list.map((v, i) =>
+          i === idx
+            ? {
+                ...v,
+                ...profile,
+                visitedSpotIds: Array.from(
+                  new Set([...(v.visitedSpotIds || []), ...(profile.visitedSpotIds || [])])
+                ),
+              }
+            : v
+        )
+      : [profile, ...list];
+  try {
+    localStorage.setItem(LOCAL_VISITORS_LIST_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
 }

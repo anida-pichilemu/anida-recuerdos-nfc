@@ -6,6 +6,7 @@ import {
   Clock,
   Compass,
   Edit3,
+  ExternalLink,
   Eye,
   Film,
   Globe,
@@ -148,6 +149,7 @@ export default function HiddenSpotsConfigurator({
   const [spotTiktokUrl, setSpotTiktokUrl] = useState<string>('');
   const [spotHasMiniSite, setSpotHasMiniSite] = useState<boolean>(false);
   const [viewingMiniSiteSpot, setViewingMiniSiteSpot] = useState<HiddenSpot | null>(null);
+  const [copiedGuideLink, setCopiedGuideLink] = useState<boolean>(false);
 
   const [isDetecting, setIsDetecting] = useState<boolean>(false);
   const [detectedBanner, setDetectedBanner] = useState<string>('');
@@ -443,8 +445,12 @@ export default function HiddenSpotsConfigurator({
 
     const isUpdate = Boolean(editingSpotId) && !forceAsNew;
     const spotId = isUpdate && editingSpotId ? editingSpotId : `spot-${Date.now()}`;
+    const existingSpot = isUpdate
+      ? hiddenSpots.find((s) => s.id === spotId)
+      : undefined;
 
     const spotRecord: HiddenSpot = {
+      ...(existingSpot || {}),
       id: spotId,
       capsuleId: selectedCapsuleId,
       name: spotName.trim(),
@@ -586,6 +592,34 @@ export default function HiddenSpotsConfigurator({
 
           <button
             type="button"
+            onClick={async () => {
+              const guideUrl = `${window.location.origin}/?guia=${encodeURIComponent(
+                selectedCapsuleId
+              )}`;
+              try {
+                await navigator.clipboard.writeText(guideUrl);
+                setCopiedGuideLink(true);
+                setTimeout(() => setCopiedGuideLink(false), 2200);
+              } catch {}
+            }}
+            className="px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 min-h-[38px] whitespace-nowrap border bg-amber-600/20 hover:bg-amber-600/30 border-amber-500/40 text-amber-300"
+            title="Copiar enlace directo a la Guía Simple (pasaporte de lugares sin subida de fotos)"
+          >
+            {copiedGuideLink ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                <span>¡Link Guía copiado!</span>
+              </>
+            ) : (
+              <>
+                <Link2 className="w-3.5 h-3.5" />
+                <span>Link Guía Simple</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowCardPreview((v) => !v)}
             className={`px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 min-h-[38px] whitespace-nowrap border ${
               showCardPreview
@@ -596,6 +630,29 @@ export default function HiddenSpotsConfigurator({
             <Eye className="w-3.5 h-3.5" />
             <span>Vista previa</span>
           </button>
+        </div>
+
+        {/* Visible Guía Simple Pasaporte link bar */}
+        <div className="w-full pt-2.5 mt-1 border-t border-neutral-800/80 flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1 flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold text-teal-300 shrink-0">
+              Link Guía Simple Pasaporte (sin subida de fotos):
+            </span>
+            <code className="text-[11px] font-mono text-amber-300 bg-neutral-900 border border-neutral-800 px-2.5 py-1 rounded-lg break-all select-all">
+              {`${typeof window !== 'undefined' ? window.location.origin : ''}/?guia=${encodeURIComponent(
+                selectedCapsuleId
+              )}`}
+            </code>
+          </div>
+          <a
+            href={`/?guia=${encodeURIComponent(selectedCapsuleId)}`}
+            target="_blank"
+            rel="noreferrer"
+            className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-600 text-white text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <ExternalLink className="w-3 h-3" />
+            <span>Abrir Guía</span>
+          </a>
         </div>
       </div>
 
@@ -1246,6 +1303,8 @@ export default function HiddenSpotsConfigurator({
             spot={viewingMiniSiteSpot}
             capsule={activeCapsule}
             initialMode="owner"
+            canAccessOwnerPanel={true}
+            sectorSpotsCount={sectorSpots.length}
             onUpdateSpot={(updated) => {
               setViewingMiniSiteSpot(updated);
               onSpotSaved(updated, true);

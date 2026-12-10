@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Share2,
   TrendingUp,
+  Users,
 } from 'lucide-react';
 import { AnalyticsSummary, MagnetCapsule } from '../types';
 import {
@@ -46,6 +47,9 @@ export default function AnalyticsDashboard({
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>('');
   const [mapLens, setMapLens] = useState<OriginMapLens>('origins');
+  const [visitorSegmentFilter, setVisitorSegmentFilter] = useState<
+    'all' | 'guia_visitante' | 'comprador_album'
+  >('all');
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
@@ -374,16 +378,25 @@ export default function AnalyticsDashboard({
 
             <div className="bg-neutral-950/70 border border-neutral-800 rounded-xl p-3.5 space-y-1">
               <div className="flex items-center justify-between text-neutral-400 text-[11px]">
-                <span>Compartidos WhatsApp / IG</span>
+                <span>Compartidos y Registros</span>
                 <Share2 className="w-3.5 h-3.5 text-amber-400" />
               </div>
               <p className="text-xl font-bold text-white font-mono tabular-nums">
                 {summary.totals.totalShares.toLocaleString('es-CL')}
               </p>
-              <p className="text-[11px] text-neutral-400 font-mono tabular-nums">
-                {summary.totals.totalScans > 0
-                  ? `${Math.round((summary.totals.totalShares / summary.totals.totalScans) * 100)}% tasa de recomendación`
-                  : 'Sin registros aún'}
+              <p className="text-[11px] text-emerald-400 font-mono tabular-nums truncate">
+                {summary.totals.guideOnlyVisitorsCount ??
+                  (summary.registeredVisitors || []).filter(
+                    (v) => v.visitorType !== 'comprador_album'
+                  ).length}{' '}
+                Guía ·{' '}
+                <span className="text-amber-400">
+                  {summary.totals.albumBuyersCount ??
+                    (summary.registeredVisitors || []).filter(
+                      (v) => v.visitorType === 'comprador_album'
+                    ).length}{' '}
+                  Álbum
+                </span>
               </p>
             </div>
           </div>
@@ -650,6 +663,141 @@ export default function AnalyticsDashboard({
               </table>
             </div>
           </div>
+
+          {/* Registered Guide / Passport Visitors Metrics Table */}
+          {(() => {
+            const allReg = summary.registeredVisitors || [];
+            const guideCount = allReg.filter(
+              (v) => v.visitorType !== 'comprador_album'
+            ).length;
+            const buyerCount = allReg.filter(
+              (v) => v.visitorType === 'comprador_album'
+            ).length;
+            const visibleVisitors =
+              visitorSegmentFilter === 'all'
+                ? allReg
+                : visitorSegmentFilter === 'comprador_album'
+                ? allReg.filter((v) => v.visitorType === 'comprador_album')
+                : allReg.filter((v) => v.visitorType !== 'comprador_album');
+
+            return (
+              <div className="bg-neutral-950/70 border border-neutral-800 rounded-xl p-3.5 space-y-3 overflow-x-auto">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>
+                        Registros de Visitantes vs. Compradores de Álbum ({allReg.length})
+                      </span>
+                    </h3>
+                    <p className="text-[11px] text-neutral-400 mt-0.5">
+                      Diferencia entre turistas que usan solo la guía de rincones y quienes compraron un imán/álbum ANIDA para sus fotos.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setVisitorSegmentFilter('all')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                        visitorSegmentFilter === 'all'
+                          ? 'bg-stone-100 text-stone-950'
+                          : 'bg-neutral-900 text-neutral-300 hover:bg-neutral-800'
+                      }`}
+                    >
+                      Todos ({allReg.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVisitorSegmentFilter('guia_visitante')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                        visitorSegmentFilter === 'guia_visitante'
+                          ? 'bg-teal-600 text-white'
+                          : 'bg-neutral-900 text-teal-300 hover:bg-neutral-800'
+                      }`}
+                    >
+                      Solo Guía ({guideCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVisitorSegmentFilter('comprador_album')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                        visitorSegmentFilter === 'comprador_album'
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-neutral-900 text-amber-300 hover:bg-neutral-800'
+                      }`}
+                    >
+                      Compraron Álbum ({buyerCount})
+                    </button>
+                  </div>
+                </div>
+
+                {visibleVisitors.length === 0 ? (
+                  <p className="text-[11px] text-neutral-400 py-2">
+                    {allReg.length === 0
+                      ? 'Aún no hay visitantes registrados. Cuando un turista o comprador ingrese sus datos para guardar su ruta, aparecerá aquí segmentado.'
+                      : 'No hay registros en esta categoría por ahora.'}
+                  </p>
+                ) : (
+                  <table className="w-full text-left border-collapse min-w-[600px]">
+                    <thead>
+                      <tr className="border-b border-neutral-800 text-[11px] text-neutral-400">
+                        <th className="py-1.5 font-medium">Visitante</th>
+                        <th className="py-1.5 font-medium">Tipo de usuario</th>
+                        <th className="py-1.5 font-medium">Contacto</th>
+                        <th className="py-1.5 font-medium">Ciudad de origen</th>
+                        <th className="py-1.5 font-medium">Sector guía</th>
+                        <th className="py-1.5 font-medium text-right">Avance ruta</th>
+                        <th className="py-1.5 font-medium text-right">Última actividad</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-800/70 text-[11px]">
+                      {visibleVisitors.map((vis) => {
+                        const sec = summary.sectors.find((s) => s.capsuleId === vis.capsuleId);
+                        const totalInSec = sec?.spotsCount || 0;
+                        const visitedCount = vis.visitedSpotIds?.length || 0;
+                        const isBuyer = vis.visitorType === 'comprador_album';
+                        return (
+                          <tr key={vis.visitorId} className="hover:bg-neutral-900/60">
+                            <td className="py-2 font-semibold text-white">{vis.name}</td>
+                            <td className="py-2">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                  isBuyer
+                                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                    : 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
+                                }`}
+                              >
+                                {isBuyer
+                                  ? `Comprador Álbum${vis.albumCode ? ` · ${vis.albumCode}` : ''}`
+                                  : 'Solo Guía (Sin álbum)'}
+                              </span>
+                            </td>
+                            <td className="py-2 text-neutral-300">
+                              {[vis.email, vis.phone].filter(Boolean).join(' · ') || '—'}
+                            </td>
+                            <td className="py-2 text-amber-300">
+                              {vis.originCity || 'No especificada'}
+                            </td>
+                            <td className="py-2 text-neutral-300">
+                              {sec?.sectorName || vis.capsuleId}
+                            </td>
+                            <td className="py-2 text-right font-mono tabular-nums text-emerald-400">
+                              {visitedCount}
+                              {totalInSec > 0 ? `/${totalInSec}` : ''} visitados
+                            </td>
+                            <td className="py-2 text-right text-neutral-400 whitespace-nowrap">
+                              {formatRelativeTime(vis.updatedAt)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            );
+          })()}
         </>
       ) : null}
     </div>
