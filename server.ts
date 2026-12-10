@@ -1014,6 +1014,10 @@ function persistVisitorsState() {
 loadPersistedRecords();
 
 // API Endpoints
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, backend: 'express', dbBound: true });
+});
+
 app.get('/api/capsules', (_req, res) => {
   res.json(Object.values(dbCapsules));
 });

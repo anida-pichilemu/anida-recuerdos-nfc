@@ -1,0 +1,14 @@
+name = "anida-recuerdos-nfc"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "dist"
+
+# En Cloudflare Pages Dashboard -> Settings -> Functions -> D1 database bindings:
+# Agrega un binding con:
+#   Variable name: DB
+#   D1 database: tu base de datos D1 (por ejemplo anida-recuerdos-db)
+#
+# Si despliegas vía Wrangler CLI, descomenta y reemplaza el database_id:
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "anida-recuerdos-db"
+# database_id = "TU_DATABASE_ID"
