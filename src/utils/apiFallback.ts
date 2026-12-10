@@ -55,7 +55,9 @@ export async function checkBackendHealth(): Promise<BackendHealthStatus> {
  */
 export async function syncLocalDataToCloud(
   serverCapsules: MagnetCapsule[],
-  serverSpots: HiddenSpot[]
+  serverSpots: HiddenSpot[],
+  currentReactCaps?: MagnetCapsule[],
+  currentReactSpots?: HiddenSpot[]
 ): Promise<{
   pushedCapsules: number;
   pushedSpots: number;
@@ -63,108 +65,106 @@ export async function syncLocalDataToCloud(
   capsules: MagnetCapsule[];
   spots: HiddenSpot[];
 }> {
-  let rawCaps: MagnetCapsule[] = [];
-  let rawSpots: HiddenSpot[] = [];
-  try {
-    const cRaw = localStorage.getItem(CAPSULES_STORAGE_KEY);
-    if (cRaw) {
-      const parsed = JSON.parse(cRaw);
-      if (Array.isArray(parsed)) rawCaps = parsed;
+  let rawCaps = loadLocalCapsules();
+  let rawSpots = loadLocalSpots();
+
+  if (!rawCaps || rawCaps.length === 0) rawCaps = DEFAULT_CAPSULES;
+  if (!rawSpots || rawSpots.length === 0) rawSpots = DEFAULT_HIDDEN_SPOTS;
+
+  // IMPORTANT: Seed with defaults, local items, and current React state FIRST so nothing is ever lost
+  const mergedSpotsMap = new Map<string, HiddenSpot>();
+  for (const s of DEFAULT_HIDDEN_SPOTS) mergedSpotsMap.set(s.id, s);
+  for (const s of rawSpots) mergedSpotsMap.set(s.id, s);
+  if (Array.isArray(currentReactSpots)) {
+    for (const s of currentReactSpots) {
+      if (s?.id) mergedSpotsMap.set(s.id, s);
     }
-  } catch {
-    // ignore
-  }
-  try {
-    const sRaw = localStorage.getItem(SPOTS_STORAGE_KEY);
-    if (sRaw) {
-      const parsed = JSON.parse(sRaw);
-      if (Array.isArray(parsed)) rawSpots = parsed;
-    }
-  } catch {
-    // ignore
   }
 
-  const defaultSpotMap = new Map(DEFAULT_HIDDEN_SPOTS.map((s) => [s.id, JSON.stringify(s)]));
-  const serverSpotMap = new Map(serverSpots.map((s) => [s.id, s]));
-  const mergedSpotsMap = new Map(serverSpots.map((s) => [s.id, s]));
+  const mergedCapsMap = new Map<string, MagnetCapsule>();
+  for (const c of DEFAULT_CAPSULES) mergedCapsMap.set(c.id, c);
+  for (const c of rawCaps) mergedCapsMap.set(c.id, c);
+  if (Array.isArray(currentReactCaps)) {
+    for (const c of currentReactCaps) {
+      if (c?.id) mergedCapsMap.set(c.id, c);
+    }
+  }
+
+  if (Array.isArray(serverSpots)) {
+    for (const sp of serverSpots) {
+      if (sp?.id) mergedSpotsMap.set(sp.id, sp);
+    }
+  }
+  if (Array.isArray(serverCapsules)) {
+    for (const cap of serverCapsules) {
+      if (cap?.id) mergedCapsMap.set(cap.id, cap);
+    }
+  }
 
   let pushedSpots = 0;
-  for (const localSpot of rawSpots) {
-    const onServer = serverSpotMap.get(localSpot.id);
-    const defaultJson = defaultSpotMap.get(localSpot.id);
-    const localJson = JSON.stringify(localSpot);
-    const isCustomNew = !onServer && !defaultJson;
-    const isEditedOverUntouchedServer =
-      onServer &&
-      defaultJson &&
-      localJson !== defaultJson &&
-      JSON.stringify(onServer) === defaultJson;
-
-    if (isCustomNew || isEditedOverUntouchedServer) {
+  for (const spot of mergedSpotsMap.values()) {
+    try {
       const res = await fetchApiJson<{ success: boolean; spot?: HiddenSpot }>('/api/hidden-spots', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: localJson,
+        body: JSON.stringify(spot),
       });
       if (res?.success) {
         pushedSpots += 1;
-        mergedSpotsMap.set(localSpot.id, res.spot || localSpot);
+        if (res.spot) mergedSpotsMap.set(spot.id, res.spot);
       }
+    } catch {
+      // Keep local copy regardless of network errors
     }
   }
 
-  const defaultCapMap = new Map(DEFAULT_CAPSULES.map((c) => [c.id, JSON.stringify(c)]));
-  const serverCapMap = new Map(serverCapsules.map((c) => [c.id, c]));
-  const mergedCapsMap = new Map(serverCapsules.map((c) => [c.id, c]));
-
   let pushedCapsules = 0;
-  for (const localCap of rawCaps) {
-    const onServer = serverCapMap.get(localCap.id);
-    const defaultJson = defaultCapMap.get(localCap.id);
-    const localJson = JSON.stringify(localCap);
-    const isCustomNew = !onServer && !defaultJson;
-    const isEditedOverUntouchedServer =
-      onServer &&
-      defaultJson &&
-      localJson !== defaultJson &&
-      JSON.stringify(onServer) === defaultJson;
-
-    if (isCustomNew || isEditedOverUntouchedServer) {
+  for (const cap of mergedCapsMap.values()) {
+    try {
       const res = await fetchApiJson<{ success: boolean; capsule?: MagnetCapsule }>('/api/capsules', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: localJson,
+        body: JSON.stringify(cap),
       });
       if (res?.success) {
         pushedCapsules += 1;
-        mergedCapsMap.set(localCap.id, res.capsule || localCap);
+        if (res.capsule) mergedCapsMap.set(cap.id, res.capsule);
       }
+    } catch {
+      // Keep local copy regardless of network errors
     }
   }
 
   let pushedVisitors = 0;
   const localVisitors = loadLocalGuideVisitors();
   for (const v of localVisitors) {
-    const res = await fetchApiJson<{ success: boolean }>('/api/guide-visitors', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(v),
-    });
-    if (res?.success) pushedVisitors += 1;
+    try {
+      const res = await fetchApiJson<{ success: boolean }>('/api/guide-visitors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(v),
+      });
+      if (res?.success) pushedVisitors += 1;
+    } catch {
+      // ignore
+    }
   }
 
-  try {
-    localStorage.setItem(CLOUD_MIGRATED_KEY, new Date().toISOString());
-  } catch {
-    // ignore
-  }
+  const finalCaps = Array.from(mergedCapsMap.values());
+  const finalSpots = Array.from(mergedSpotsMap.values());
+
+  const safeCaps = finalCaps.length > 0 ? finalCaps : DEFAULT_CAPSULES;
+  const safeSpots = finalSpots.length > 0 ? finalSpots : DEFAULT_HIDDEN_SPOTS;
+
+  saveLocalCapsules(safeCaps);
+  saveLocalSpots(safeSpots);
 
   return {
     pushedCapsules,
     pushedSpots,
     pushedVisitors,
-    capsules: Array.from(mergedCapsMap.values()),
-    spots: Array.from(mergedSpotsMap.values()),
+    capsules: safeCaps,
+    spots: safeSpots,
   };
 }
 
@@ -190,6 +190,7 @@ export function loadLocalCategories(): Array<{ label: string; category: string; 
 
 export function saveLocalCategories(cats: Array<{ label: string; category: string; bestTime: string; photoTip: string }>): void {
   try {
+    if (!Array.isArray(cats) || cats.length === 0) return;
     localStorage.setItem(CATEGORIES_STORAGE_KEY, JSON.stringify(cats));
   } catch {}
 }
@@ -199,7 +200,7 @@ export function loadLocalSpots(): HiddenSpot[] {
     const raw = localStorage.getItem(SPOTS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     }
   } catch {
     // ignore corrupted local storage
@@ -209,6 +210,7 @@ export function loadLocalSpots(): HiddenSpot[] {
 
 export function saveLocalSpots(spots: HiddenSpot[]): void {
   try {
+    if (!Array.isArray(spots) || spots.length === 0) return;
     localStorage.setItem(SPOTS_STORAGE_KEY, JSON.stringify(spots));
   } catch {
     // ignore quota errors
@@ -244,6 +246,7 @@ export function loadLocalCapsules(): MagnetCapsule[] {
 
 export function saveLocalCapsules(capsules: MagnetCapsule[]): void {
   try {
+    if (!Array.isArray(capsules) || capsules.length === 0) return;
     localStorage.setItem(CAPSULES_STORAGE_KEY, JSON.stringify(capsules));
   } catch {
     // ignore

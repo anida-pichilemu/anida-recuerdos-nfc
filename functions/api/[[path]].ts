@@ -171,175 +171,195 @@ function computeDistanceKm(a: { lat: number; lng: number }, b: { lat: number; ln
 }
 
 async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
-  await db.batch([
-    db.prepare(
-      `CREATE TABLE IF NOT EXISTS meta_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)`
-    ),
-    db.prepare(
-      `CREATE TABLE IF NOT EXISTS capsules (
-        id TEXT PRIMARY KEY,
-        mode TEXT NOT NULL DEFAULT 'turismo',
-        code TEXT NOT NULL,
-        title TEXT NOT NULL,
-        location_name TEXT NOT NULL,
-        data_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`
-    ),
-    db.prepare(
-      `CREATE TABLE IF NOT EXISTS hidden_spots (
-        id TEXT PRIMARY KEY,
-        capsule_id TEXT NOT NULL,
-        name TEXT NOT NULL,
-        category TEXT NOT NULL,
-        has_mini_site INTEGER NOT NULL DEFAULT 0,
-        data_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`
-    ),
-    db.prepare(
-      `CREATE TABLE IF NOT EXISTS spot_categories (
-        category TEXT PRIMARY KEY,
-        label TEXT NOT NULL,
-        best_time TEXT NOT NULL,
-        photo_tip TEXT NOT NULL,
-        sort_order INTEGER NOT NULL DEFAULT 0
-      )`
-    ),
-    db.prepare(
-      `CREATE TABLE IF NOT EXISTS guide_visitors (
-        visitor_id TEXT PRIMARY KEY,
-        email TEXT NOT NULL DEFAULT '',
-        visitor_type TEXT NOT NULL DEFAULT 'guia_visitante',
-        capsule_id TEXT NOT NULL,
-        data_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`
-    ),
-    db.prepare(
-      `CREATE TABLE IF NOT EXISTS analytics_state (
-        id TEXT PRIMARY KEY,
-        data_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`
-    ),
-  ]);
+  try {
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS meta_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)`
+      )
+      .run()
+      .catch(() => {});
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS capsules (
+          id TEXT PRIMARY KEY,
+          mode TEXT NOT NULL DEFAULT 'turismo',
+          code TEXT NOT NULL,
+          title TEXT NOT NULL,
+          location_name TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`
+      )
+      .run()
+      .catch(() => {});
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS hidden_spots (
+          id TEXT PRIMARY KEY,
+          capsule_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          category TEXT NOT NULL,
+          has_mini_site INTEGER NOT NULL DEFAULT 0,
+          data_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`
+      )
+      .run()
+      .catch(() => {});
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS spot_categories (
+          category TEXT PRIMARY KEY,
+          label TEXT NOT NULL,
+          best_time TEXT NOT NULL,
+          photo_tip TEXT NOT NULL,
+          sort_order INTEGER NOT NULL DEFAULT 0
+        )`
+      )
+      .run()
+      .catch(() => {});
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS guide_visitors (
+          visitor_id TEXT PRIMARY KEY,
+          email TEXT NOT NULL DEFAULT '',
+          visitor_type TEXT NOT NULL DEFAULT 'guia_visitante',
+          capsule_id TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`
+      )
+      .run()
+      .catch(() => {});
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS analytics_state (
+          id TEXT PRIMARY KEY,
+          data_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`
+      )
+      .run()
+      .catch(() => {});
 
-  const seeded = await db
-    .prepare(`SELECT value FROM meta_flags WHERE key = 'seeded_v1'`)
-    .first<{ value: string }>();
+    const seeded = await db
+      .prepare(`SELECT value FROM meta_flags WHERE key = 'seeded_v1'`)
+      .first<{ value: string }>()
+      .catch(() => null);
 
-  if (!seeded) {
-    const nowIso = new Date().toISOString();
-    const stmts: D1PreparedStatement[] = [];
-
-    const existingCaps = await db
-      .prepare(`SELECT COUNT(*) AS cnt FROM capsules`)
-      .first<{ cnt: number }>();
-    if (!existingCaps || existingCaps.cnt === 0) {
+    if (!seeded) {
+      const nowIso = new Date().toISOString();
       for (const cap of DEFAULT_CAPSULES) {
-        stmts.push(
-          db
-            .prepare(
-              `INSERT OR IGNORE INTO capsules (id, mode, code, title, location_name, data_json, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)`
-            )
-            .bind(
-              cap.id,
-              cap.mode,
-              cap.code,
-              cap.title,
-              cap.locationName,
-              JSON.stringify(cap),
-              nowIso
-            )
-        );
+        await db
+          .prepare(
+            `INSERT OR IGNORE INTO capsules (id, mode, code, title, location_name, data_json, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`
+          )
+          .bind(
+            cap.id,
+            cap.mode,
+            cap.code,
+            cap.title,
+            cap.locationName,
+            JSON.stringify(cap),
+            nowIso
+          )
+          .run()
+          .catch(() => {});
       }
-    }
-
-    const existingSpots = await db
-      .prepare(`SELECT COUNT(*) AS cnt FROM hidden_spots`)
-      .first<{ cnt: number }>();
-    if (!existingSpots || existingSpots.cnt === 0) {
       for (const sp of DEFAULT_HIDDEN_SPOTS) {
-        stmts.push(
-          db
-            .prepare(
-              `INSERT OR IGNORE INTO hidden_spots (id, capsule_id, name, category, has_mini_site, data_json, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)`
-            )
-            .bind(
-              sp.id,
-              sp.capsuleId,
-              sp.name,
-              sp.category,
-              sp.hasMiniSite ? 1 : 0,
-              JSON.stringify(sp),
-              nowIso
-            )
-        );
+        await db
+          .prepare(
+            `INSERT OR IGNORE INTO hidden_spots (id, capsule_id, name, category, has_mini_site, data_json, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`
+          )
+          .bind(
+            sp.id,
+            sp.capsuleId,
+            sp.name,
+            sp.category,
+            sp.hasMiniSite ? 1 : 0,
+            JSON.stringify(sp),
+            nowIso
+          )
+          .run()
+          .catch(() => {});
       }
-    }
-
-    const existingCats = await db
-      .prepare(`SELECT COUNT(*) AS cnt FROM spot_categories`)
-      .first<{ cnt: number }>();
-    if (!existingCats || existingCats.cnt === 0) {
-      DEFAULT_CATEGORIES.forEach((c, idx) => {
-        stmts.push(
-          db
-            .prepare(
-              `INSERT OR IGNORE INTO spot_categories (category, label, best_time, photo_tip, sort_order)
-               VALUES (?, ?, ?, ?, ?)`
-            )
-            .bind(c.category, c.label, c.bestTime, c.photoTip, idx)
-        );
-      });
-    }
-
-    stmts.push(
-      db
+      for (let idx = 0; idx < DEFAULT_CATEGORIES.length; idx++) {
+        const c = DEFAULT_CATEGORIES[idx];
+        await db
+          .prepare(
+            `INSERT OR IGNORE INTO spot_categories (category, label, best_time, photo_tip, sort_order)
+             VALUES (?, ?, ?, ?, ?)`
+          )
+          .bind(c.category, c.label, c.bestTime, c.photoTip, idx)
+          .run()
+          .catch(() => {});
+      }
+      await db
         .prepare(`INSERT OR REPLACE INTO meta_flags (key, value) VALUES ('seeded_v1', ?)`)
         .bind(nowIso)
-    );
-
-    if (stmts.length > 0) {
-      await db.batch(stmts);
+        .run()
+        .catch(() => {});
     }
+  } catch (err) {
+    console.error('ensureSchemaAndSeed error:', err);
   }
 }
 
 async function getAllCapsules(db: D1Database): Promise<MagnetCapsule[]> {
-  const { results } = await db
-    .prepare(`SELECT data_json FROM capsules`)
-    .all<{ data_json: string }>();
-  return results
-    .map((r) => {
-      try {
-        return JSON.parse(r.data_json) as MagnetCapsule;
-      } catch {
-        return null;
-      }
-    })
-    .filter((c): c is MagnetCapsule => Boolean(c));
+  try {
+    const { results } = await db
+      .prepare(`SELECT data_json FROM capsules`)
+      .all<{ data_json: string }>();
+    if (!results || results.length === 0) return DEFAULT_CAPSULES;
+    const parsed = results
+      .map((r) => {
+        try {
+          return JSON.parse(r.data_json) as MagnetCapsule;
+        } catch {
+          return null;
+        }
+      })
+      .filter((c): c is MagnetCapsule => Boolean(c));
+    return parsed.length > 0 ? parsed : DEFAULT_CAPSULES;
+  } catch {
+    return DEFAULT_CAPSULES;
+  }
 }
 
 async function getAllSpots(db: D1Database, capsuleId?: string): Promise<HiddenSpot[]> {
-  const stmt = capsuleId
-    ? db
-        .prepare(`SELECT data_json FROM hidden_spots WHERE capsule_id = ?`)
-        .bind(capsuleId)
-    : db.prepare(`SELECT data_json FROM hidden_spots`);
-  const { results } = await stmt.all<{ data_json: string }>();
-  return results
-    .map((r) => {
-      try {
-        return JSON.parse(r.data_json) as HiddenSpot;
-      } catch {
-        return null;
-      }
-    })
-    .filter((s): s is HiddenSpot => Boolean(s));
+  try {
+    const stmt = capsuleId
+      ? db
+          .prepare(`SELECT data_json FROM hidden_spots WHERE capsule_id = ?`)
+          .bind(capsuleId)
+      : db.prepare(`SELECT data_json FROM hidden_spots`);
+    const { results } = await stmt.all<{ data_json: string }>();
+    if (!results || results.length === 0) {
+      return capsuleId
+        ? DEFAULT_HIDDEN_SPOTS.filter((s) => s.capsuleId === capsuleId)
+        : DEFAULT_HIDDEN_SPOTS;
+    }
+    const parsed = results
+      .map((r) => {
+        try {
+          return JSON.parse(r.data_json) as HiddenSpot;
+        } catch {
+          return null;
+        }
+      })
+      .filter((s): s is HiddenSpot => Boolean(s));
+    return parsed.length > 0
+      ? parsed
+      : capsuleId
+      ? DEFAULT_HIDDEN_SPOTS.filter((s) => s.capsuleId === capsuleId)
+      : DEFAULT_HIDDEN_SPOTS;
+  } catch {
+    return capsuleId
+      ? DEFAULT_HIDDEN_SPOTS.filter((s) => s.capsuleId === capsuleId)
+      : DEFAULT_HIDDEN_SPOTS;
+  }
 }
 
 async function getAllVisitors(db: D1Database): Promise<VisitorPassportProfile[]> {
@@ -801,7 +821,7 @@ async function enrichLocationOpenData(locationName: string, geographyContext: st
   };
 }
 
-export async function onRequest(context: PagesContext): Promise<Response> {
+async function handlePagesRequest(context: PagesContext): Promise<Response> {
   const { request, env, params } = context;
   const method = request.method.toUpperCase();
   const segments = Array.isArray(params.path)
@@ -1552,4 +1572,20 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   void computeDistanceKm;
 
   return jsonResponse({ error: 'Not Found' }, 404);
+}
+
+export async function onRequest(context: PagesContext): Promise<Response> {
+  try {
+    return await handlePagesRequest(context);
+  } catch (err: any) {
+    console.error('Unhandled Pages API Error:', err);
+    return jsonResponse(
+      {
+        error: err?.message || String(err),
+        stack: err?.stack || '',
+        code: 'WORKER_INTERNAL_ERROR',
+      },
+      500
+    );
+  }
 }

@@ -545,19 +545,51 @@ export default function NfcLinkCreator({
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadSourceZip = () => {
+  const [copiedZipUrl, setCopiedZipUrl] = useState(false);
+
+  const handleDownloadSourceZip = async () => {
     setIsDownloadingZip(true);
-    const a = document.createElement('a');
-    a.href = '/api/export-source-zip';
-    a.setAttribute('download', 'anida-recuerdos-source.zip');
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setNfcWriteStatus('¡Descarga de anida-recuerdos-source.zip iniciada!');
-    setTimeout(() => {
+    setNfcWriteStatus('Preparando descarga de anida-recuerdos-source.zip (8.4 MB)...');
+    try {
+      const res = await fetch('/api/export-source-zip');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'anida-recuerdos-source.zip';
+      document.body.appendChild(a);
+      a.click();
+      setNfcWriteStatus('¡Descarga de anida-recuerdos-source.zip completada!');
+      setTimeout(() => {
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        setNfcWriteStatus('');
+      }, 5000);
+    } catch (err: any) {
+      console.error('Download error:', err);
+      const directUrl = `${window.location.origin}/anida-recuerdos-source.zip`;
+      try {
+        await navigator.clipboard.writeText(directUrl);
+        setNfcWriteStatus(`Descarga bloqueada en este marco. Se copió el enlace directo al portapapeles: ${directUrl}`);
+      } catch {
+        setNfcWriteStatus('Usa el botón "Copiar link ZIP" para descargarlo desde una pestaña nueva.');
+      }
+    } finally {
       setIsDownloadingZip(false);
-      setNfcWriteStatus('');
-    }, 3000);
+    }
+  };
+
+  const handleCopyDirectZipUrl = async () => {
+    const directUrl = `${window.location.origin}/anida-recuerdos-source.zip`;
+    try {
+      await navigator.clipboard.writeText(directUrl);
+      setCopiedZipUrl(true);
+      setNfcWriteStatus('¡Enlace directo copiado! Pégalo en la barra de direcciones de tu navegador para descargarlo.');
+      setTimeout(() => setCopiedZipUrl(false), 4000);
+    } catch {
+      setNfcWriteStatus(`Copia manualmente: ${directUrl}`);
+    }
   };
 
   const filteredCapsules = useMemo(() => {
@@ -616,28 +648,46 @@ export default function NfcLinkCreator({
             <Download className="w-3.5 h-3.5" />
             <span>Exportar links CSV</span>
           </button>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleDownloadSourceZip}
               disabled={isDownloadingZip}
-              className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1.5 min-h-[38px] whitespace-nowrap shrink-0 disabled:opacity-50"
+              className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1.5 min-h-[38px] whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer shadow-sm"
+              title="Descarga el ZIP con todo el código fuente y las funciones de Cloudflare corregidas"
             >
               {isDownloadingZip ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
                 <Download className="w-3.5 h-3.5" />
               )}
-              <span>{isDownloadingZip ? 'Comprimiendo...' : 'Descargar ZIP Fuente'}</span>
+              <span>{isDownloadingZip ? 'Descargando (8.4 MB)...' : 'Descargar ZIP Fuente'}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={handleCopyDirectZipUrl}
+              className="px-3 py-2 rounded-lg bg-stone-700 hover:bg-stone-600 text-white font-semibold inline-flex items-center gap-1.5 min-h-[38px] whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+              title="Copia el enlace directo para descargarlo desde cualquier navegador o pestaña externa"
+            >
+              {copiedZipUrl ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>{copiedZipUrl ? '¡Link copiado!' : 'Copiar link ZIP'}</span>
+            </button>
+
             <a
-              href="/api/export-source-zip"
+              href="/anida-recuerdos-source.zip"
               download="anida-recuerdos-source.zip"
+              target="_blank"
+              rel="noopener noreferrer"
               className="px-3 py-2 rounded-lg bg-teal-700 hover:bg-teal-600 text-white font-semibold inline-flex items-center gap-1.5 min-h-[38px] whitespace-nowrap shrink-0"
-              title="Descarga directa mediante enlace URL"
+              title="Abre la descarga directa en una pestaña nueva"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              <span>Descarga directa (URL)</span>
+              <span>Abrir link</span>
             </a>
           </div>
         </div>

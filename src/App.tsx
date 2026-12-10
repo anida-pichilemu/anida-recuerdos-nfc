@@ -412,34 +412,41 @@ export default function App() {
       let loadedCapsules: MagnetCapsule[] = [];
       let loadedSpots: HiddenSpot[] | null = null;
 
+      const localCaps = loadLocalCapsules();
+      const localSpots = loadLocalSpots();
+
       const hasCloudDb = health.ok && health.dbBound;
       if (hasCloudDb && Array.isArray(apiCaps) && Array.isArray(apiSpots)) {
         const synced = await syncLocalDataToCloud(apiCaps, apiSpots);
-        loadedCapsules = synced.capsules.length > 0 ? synced.capsules : apiCaps;
-        loadedSpots = synced.spots;
+        loadedCapsules = synced.capsules.length > 0 ? synced.capsules : (localCaps.length > 0 ? localCaps : DEFAULT_CAPSULES);
+        loadedSpots = synced.spots.length > 0 ? synced.spots : (localSpots.length > 0 ? localSpots : DEFAULT_HIDDEN_SPOTS);
         if (synced.pushedSpots > 0 || synced.pushedCapsules > 0) {
           setCloudSyncNotice(
             `Se sincronizaron ${synced.pushedCapsules} sitio(s) y ${synced.pushedSpots} rincón(es) locales a la base de datos compartida.`
           );
         }
       } else {
-        if (Array.isArray(apiCaps) && apiCaps.length > 0) {
-          loadedCapsules = apiCaps;
-        } else {
-          loadedCapsules = loadLocalCapsules();
-          if (loadedCapsules.length === 0) {
-            loadedCapsules = DEFAULT_CAPSULES;
+        const capMap = new Map<string, MagnetCapsule>();
+        for (const c of DEFAULT_CAPSULES) capMap.set(c.id, c);
+        for (const c of localCaps) capMap.set(c.id, c);
+        if (Array.isArray(apiCaps)) {
+          for (const c of apiCaps) {
+            if (c?.id) capMap.set(c.id, c);
           }
         }
+        loadedCapsules = Array.from(capMap.values());
+        if (loadedCapsules.length === 0) loadedCapsules = DEFAULT_CAPSULES;
 
+        const spotMap = new Map<string, HiddenSpot>();
+        for (const s of DEFAULT_HIDDEN_SPOTS) spotMap.set(s.id, s);
+        for (const s of localSpots) spotMap.set(s.id, s);
         if (Array.isArray(apiSpots)) {
-          loadedSpots = apiSpots;
-        } else {
-          loadedSpots = loadLocalSpots();
-          if (!Array.isArray(loadedSpots) || loadedSpots.length === 0) {
-            loadedSpots = DEFAULT_HIDDEN_SPOTS;
+          for (const s of apiSpots) {
+            if (s?.id) spotMap.set(s.id, s);
           }
         }
+        loadedSpots = Array.from(spotMap.values());
+        if (loadedSpots.length === 0) loadedSpots = DEFAULT_HIDDEN_SPOTS;
       }
 
       saveLocalCapsules(loadedCapsules);
@@ -1369,11 +1376,15 @@ export default function App() {
                         });
                         if (res?.success) pushedS += 1;
                       }
-                      const extra = await syncLocalDataToCloud(serverCaps, serverSpots);
-                      setCapsules(extra.capsules);
-                      setHiddenSpots(extra.spots);
-                      saveLocalCapsules(extra.capsules);
-                      saveLocalSpots(extra.spots);
+                      const extra = await syncLocalDataToCloud(serverCaps, serverSpots, capsules, hiddenSpots);
+                      if (extra.capsules && extra.capsules.length > 0) {
+                        setCapsules(extra.capsules);
+                        saveLocalCapsules(extra.capsules);
+                      }
+                      if (extra.spots && extra.spots.length > 0) {
+                        setHiddenSpots(extra.spots);
+                        saveLocalSpots(extra.spots);
+                      }
                       setCloudSyncNotice(
                         `Sincronización completa: ${Math.max(pushedC, extra.pushedCapsules)} sitio(s) y ${Math.max(pushedS, extra.pushedSpots)} rincón(es) en la base compartida.`
                       );
