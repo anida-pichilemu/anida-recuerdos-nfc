@@ -1,0 +1,13 @@
+# Archivo de referencia opcional SOLO si despliegas manualmente vía Wrangler CLI.
+# NO renombres este archivo a wrangler.toml si administras el enlace D1 desde
+# el Dashboard de Cloudflare Pages (Settings -> Bindings / Functions), ya que
+# la presencia de wrangler.toml sin [[d1_databases]] configurado anula los bindings del panel.
+
+name = "anida-recuerdos-nfc"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "anida-recuerdos-db"
+database_id = "REEMPLAZAR_CON_TU_DATABASE_ID"
