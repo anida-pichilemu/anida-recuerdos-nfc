@@ -26,8 +26,10 @@ import SpotMiniSiteModal from './SpotMiniSiteModal';
 import {
   browserReverseGeocodeSpot,
   deleteLocalSpot,
+  fetchApiDetailed,
   fetchApiJson,
   loadLocalCategories,
+  markLocalDirty,
   saveLocalCategories,
   upsertLocalSpot,
 } from '../utils/apiFallback';
@@ -475,36 +477,44 @@ export default function HiddenSpotsConfigurator({
     };
 
     try {
-      const apiData = await fetchApiJson<{ spot?: HiddenSpot }>('/api/hidden-spots', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(spotRecord),
-      });
+      const apiRes = await fetchApiDetailed<{ success?: boolean; spot?: HiddenSpot }>(
+        '/api/hidden-spots',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(spotRecord),
+        }
+      );
 
-      const savedSpot = apiData?.spot || spotRecord;
-      const savedInCloud = Boolean(apiData?.spot);
+      const savedSpot = apiRes.data?.spot || spotRecord;
+      const savedInCloud = Boolean(apiRes.ok && apiRes.data?.spot);
       upsertLocalSpot(savedSpot);
+      if (!savedInCloud) {
+        markLocalDirty();
+      }
       onSpotSaved(savedSpot, isUpdate);
       resetDraft();
       setStatusIsLocalOnly(!savedInCloud);
+      const reasonSuffix = !savedInCloud && apiRes.error ? ` (${apiRes.error})` : '';
       setStatusMessage(
         savedInCloud
           ? isUpdate
             ? `Rincón "${savedSpot.name}" actualizado en la base compartida (visible en todas las cuentas).`
             : `Rincón "${savedSpot.name}" guardado en la base compartida (visible en todas las cuentas).`
           : isUpdate
-          ? `Rincón "${savedSpot.name}" actualizado SOLO en este navegador (sin conexión D1 compartida).`
-          : `Rincón "${savedSpot.name}" guardado SOLO en este navegador (sin conexión D1 compartida).`
+          ? `Rincón "${savedSpot.name}" actualizado SOLO en este navegador${reasonSuffix}.`
+          : `Rincón "${savedSpot.name}" guardado SOLO en este navegador${reasonSuffix}.`
       );
-    } catch {
+    } catch (err: any) {
       upsertLocalSpot(spotRecord);
+      markLocalDirty();
       onSpotSaved(spotRecord, isUpdate);
       resetDraft();
       setStatusIsLocalOnly(true);
       setStatusMessage(
         isUpdate
-          ? `Rincón "${spotRecord.name}" actualizado SOLO en este navegador.`
-          : `Rincón "${spotRecord.name}" guardado SOLO en este navegador.`
+          ? `Rincón "${spotRecord.name}" actualizado SOLO en este navegador (${err?.message || 'error de red'}).`
+          : `Rincón "${spotRecord.name}" guardado SOLO en este navegador (${err?.message || 'error de red'}).`
       );
     } finally {
       setIsSaving(false);

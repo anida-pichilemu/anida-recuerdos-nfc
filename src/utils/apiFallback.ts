@@ -20,11 +20,20 @@ export interface BackendHealthStatus {
   ok: boolean;
   backend: 'express' | 'cloudflare-d1' | 'local-only';
   dbBound: boolean;
+  bindingName?: string | null;
+  d1Error?: string | null;
 }
 
 export interface BootstrapResponse extends BackendHealthStatus {
   capsules: MagnetCapsule[];
   hiddenSpots: HiddenSpot[];
+}
+
+export interface ApiDetailedResult<T> {
+  ok: boolean;
+  data: T | null;
+  status: number;
+  error?: string;
 }
 
 export function markLocalDirty(): void {
@@ -43,6 +52,14 @@ export function clearLocalDirty(): void {
   }
 }
 
+export function isLocalDirty(): boolean {
+  try {
+    return localStorage.getItem(LOCAL_DIRTY_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 function readRawStorageArray<T>(key: string): T[] | null {
   try {
     const raw = localStorage.getItem(key);
@@ -55,6 +72,63 @@ function readRawStorageArray<T>(key: string): T[] | null {
 }
 
 /**
+ * Performs a fetch with detailed HTTP status / JSON error reporting.
+ */
+export async function fetchApiDetailed<T>(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = 10000
+): Promise<ApiDetailedResult<T>> {
+  const controller =
+    !init?.signal && typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(url, controller ? { ...init, signal: controller.signal } : init);
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const isJson = contentType.includes('application/json');
+
+    if (!res.ok) {
+      let errMsg = `HTTP ${res.status}`;
+      if (isJson) {
+        try {
+          const errBody = (await res.json()) as { error?: string; code?: string };
+          if (errBody?.error) {
+            errMsg = errBody.code ? `${errBody.code}: ${errBody.error}` : errBody.error;
+          }
+        } catch {
+          // keep HTTP status
+        }
+      } else if (res.status === 405) {
+        errMsg = 'HTTP 405: Functions (/api/*) no activas en el despliegue';
+      }
+      return { ok: false, data: null, status: res.status, error: errMsg };
+    }
+
+    if (!isJson) {
+      return {
+        ok: false,
+        data: null,
+        status: res.status,
+        error: 'Respuesta no JSON (host estático sin Functions)',
+      };
+    }
+
+    const data = (await res.json()) as T;
+    return { ok: true, data, status: res.status };
+  } catch (err: any) {
+    const isTimeout = err?.name === 'AbortError';
+    return {
+      ok: false,
+      data: null,
+      status: 0,
+      error: isTimeout ? 'Tiempo de espera agotado (timeout)' : err?.message || 'Error de red',
+    };
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+  }
+}
+
+/**
  * Performs a fetch with a bounded timeout and only returns parsed JSON when the server
  * genuinely responded with an OK status AND an application/json Content-Type.
  * On static hosts like Cloudflare Pages, unknown GET /api/* paths return 200 OK
@@ -63,28 +137,15 @@ function readRawStorageArray<T>(key: string): T[] | null {
 export async function fetchApiJson<T>(
   url: string,
   init?: RequestInit,
-  timeoutMs = 7000
+  timeoutMs = 10000
 ): Promise<T | null> {
-  const controller = !init?.signal && typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
-  try {
-    const res = await fetch(url, controller ? { ...init, signal: controller.signal } : init);
-    if (!res.ok) return null;
-    const contentType = res.headers.get('content-type') || '';
-    if (!contentType.toLowerCase().includes('application/json')) {
-      return null;
-    }
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  } finally {
-    if (timer !== null) window.clearTimeout(timer);
-  }
+  const result = await fetchApiDetailed<T>(url, init, timeoutMs);
+  return result.ok ? result.data : null;
 }
 
 export async function checkBackendHealth(): Promise<BackendHealthStatus> {
   const data = await fetchApiJson<BackendHealthStatus>('/api/health');
-  if (data && typeof data.ok === 'boolean') {
+  if (data && typeof data.dbBound === 'boolean') {
     return data;
   }
   return { ok: false, backend: 'local-only', dbBound: false };
@@ -96,12 +157,14 @@ export async function fetchBootstrapData(): Promise<{
   hiddenSpots: HiddenSpot[] | null;
 }> {
   const boot = await fetchApiJson<BootstrapResponse>('/api/bootstrap');
-  if (boot && typeof boot.ok === 'boolean') {
+  if (boot && typeof boot.dbBound === 'boolean') {
     return {
       health: {
         ok: boot.ok,
         backend: boot.backend,
         dbBound: boot.dbBound,
+        bindingName: boot.bindingName ?? null,
+        d1Error: boot.d1Error ?? null,
       },
       capsules: Array.isArray(boot.capsules) ? boot.capsules : null,
       hiddenSpots: Array.isArray(boot.hiddenSpots) ? boot.hiddenSpots : null,
@@ -116,25 +179,84 @@ export async function fetchBootstrapData(): Promise<{
   return { health, capsules, hiddenSpots };
 }
 
+export function mergeUnsyncedLocalWithServer(
+  serverCapsules: MagnetCapsule[],
+  serverSpots: HiddenSpot[]
+): { capsules: MagnetCapsule[]; spots: HiddenSpot[] } {
+  const dirty = isLocalDirty();
+  const rawCaps = readRawStorageArray<MagnetCapsule>(CAPSULES_STORAGE_KEY);
+  const rawSpots = readRawStorageArray<HiddenSpot>(SPOTS_STORAGE_KEY);
+
+  const capMap = new Map<string, MagnetCapsule>();
+  for (const c of serverCapsules) {
+    if (c?.id) capMap.set(c.id, c);
+  }
+  if (dirty && rawCaps) {
+    for (const c of rawCaps) {
+      if (c?.id) capMap.set(c.id, c);
+    }
+  } else if (rawCaps) {
+    for (const c of rawCaps) {
+      if (c?.id && !capMap.has(c.id) && !DEFAULT_CAPSULES.some((d) => d.id === c.id)) {
+        capMap.set(c.id, c);
+      }
+    }
+  }
+
+  const spotMap = new Map<string, HiddenSpot>();
+  for (const s of serverSpots) {
+    if (s?.id) spotMap.set(s.id, s);
+  }
+  if (dirty && rawSpots) {
+    for (const s of rawSpots) {
+      if (s?.id) spotMap.set(s.id, s);
+    }
+  } else if (rawSpots) {
+    for (const s of rawSpots) {
+      if (s?.id && !spotMap.has(s.id) && !DEFAULT_HIDDEN_SPOTS.some((d) => d.id === s.id)) {
+        spotMap.set(s.id, s);
+      }
+    }
+  }
+
+  return {
+    capsules: Array.from(capMap.values()),
+    spots: Array.from(spotMap.values()),
+  };
+}
+
 export function hasPendingLocalSync(
   serverCapsules: MagnetCapsule[],
   serverSpots: HiddenSpot[]
 ): boolean {
   try {
-    if (localStorage.getItem(LOCAL_DIRTY_KEY) === '1') return true;
-    if (localStorage.getItem(CLOUD_MIGRATED_KEY)) return false;
+    if (isLocalDirty()) return true;
 
     const rawCaps = readRawStorageArray<MagnetCapsule>(CAPSULES_STORAGE_KEY);
     const rawSpots = readRawStorageArray<HiddenSpot>(SPOTS_STORAGE_KEY);
     const rawVisitors = loadLocalGuideVisitors();
 
+    const serverCapIds = new Set(serverCapsules.map((c) => c.id));
+    const serverSpotIds = new Set(serverSpots.map((s) => s.id));
+
+    const hasCustomNewCap = Boolean(
+      rawCaps?.some(
+        (c) => c?.id && !serverCapIds.has(c.id) && !DEFAULT_CAPSULES.some((d) => d.id === c.id)
+      )
+    );
+    const hasCustomNewSpot = Boolean(
+      rawSpots?.some(
+        (s) => s?.id && !serverSpotIds.has(s.id) && !DEFAULT_HIDDEN_SPOTS.some((d) => d.id === s.id)
+      )
+    );
+    if (hasCustomNewCap || hasCustomNewSpot) return true;
+
+    if (localStorage.getItem(CLOUD_MIGRATED_KEY)) return false;
+
     if (!rawCaps && !rawSpots && rawVisitors.length === 0) {
       localStorage.setItem(CLOUD_MIGRATED_KEY, new Date().toISOString());
       return false;
     }
-
-    const serverCapIds = new Set(serverCapsules.map((c) => c.id));
-    const serverSpotIds = new Set(serverSpots.map((s) => s.id));
 
     const hasNewCap = Boolean(rawCaps?.some((c) => c?.id && !serverCapIds.has(c.id)));
     const hasNewSpot = Boolean(rawSpots?.some((s) => s?.id && !serverSpotIds.has(s.id)));
@@ -166,8 +288,10 @@ export async function syncLocalDataToCloud(
   pushedVisitors: number;
   capsules: MagnetCapsule[];
   spots: HiddenSpot[];
+  errors: string[];
 }> {
   const forcePushAll = Boolean(options?.forcePushAll);
+  const dirty = isLocalDirty();
   const rawStoredCaps = readRawStorageArray<MagnetCapsule>(CAPSULES_STORAGE_KEY);
   const rawStoredSpots = readRawStorageArray<HiddenSpot>(SPOTS_STORAGE_KEY);
 
@@ -185,7 +309,7 @@ export async function syncLocalDataToCloud(
     }
   }
 
-  // Merge maps without overwriting existing server records with stale defaults
+  // Merge maps preserving local overrides when dirty or forcePushAll
   const mergedSpotsMap = new Map<string, HiddenSpot>();
   if (forcePushAll) {
     for (const s of DEFAULT_HIDDEN_SPOTS) mergedSpotsMap.set(s.id, s);
@@ -193,14 +317,15 @@ export async function syncLocalDataToCloud(
   for (const s of serverSpotMap.values()) mergedSpotsMap.set(s.id, s);
   if (rawStoredSpots) {
     for (const s of rawStoredSpots) {
-      if (s?.id && (forcePushAll || !serverSpotMap.has(s.id))) {
+      const isCustom = !DEFAULT_HIDDEN_SPOTS.some((d) => d.id === s?.id);
+      if (s?.id && (forcePushAll || dirty || !serverSpotMap.has(s.id) && isCustom)) {
         mergedSpotsMap.set(s.id, s);
       }
     }
   }
   if (Array.isArray(currentReactSpots)) {
     for (const s of currentReactSpots) {
-      if (s?.id && (forcePushAll || !serverSpotMap.has(s.id))) {
+      if (s?.id && (forcePushAll || dirty || !serverSpotMap.has(s.id))) {
         mergedSpotsMap.set(s.id, s);
       }
     }
@@ -213,14 +338,15 @@ export async function syncLocalDataToCloud(
   for (const c of serverCapMap.values()) mergedCapsMap.set(c.id, c);
   if (rawStoredCaps) {
     for (const c of rawStoredCaps) {
-      if (c?.id && (forcePushAll || !serverCapMap.has(c.id))) {
+      const isCustom = !DEFAULT_CAPSULES.some((d) => d.id === c?.id);
+      if (c?.id && (forcePushAll || dirty || !serverCapMap.has(c.id) && isCustom)) {
         mergedCapsMap.set(c.id, c);
       }
     }
   }
   if (Array.isArray(currentReactCaps)) {
     for (const c of currentReactCaps) {
-      if (c?.id && (forcePushAll || !serverCapMap.has(c.id))) {
+      if (c?.id && (forcePushAll || dirty || !serverCapMap.has(c.id))) {
         mergedCapsMap.set(c.id, c);
       }
     }
@@ -241,19 +367,25 @@ export async function syncLocalDataToCloud(
     return JSON.stringify(srv) !== JSON.stringify(cap);
   });
 
+  const errors: string[] = [];
+
   let pushedSpots = 0;
   if (spotsToPush.length > 0) {
     const spotResults = await Promise.all(
       spotsToPush.map(async (spot) => {
-        const res = await fetchApiJson<{ success: boolean; spot?: HiddenSpot }>('/api/hidden-spots', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(spot),
-        });
-        if (res?.success) {
-          if (res.spot) mergedSpotsMap.set(spot.id, res.spot);
+        const res = await fetchApiDetailed<{ success: boolean; spot?: HiddenSpot }>(
+          '/api/hidden-spots',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(spot),
+          }
+        );
+        if (res.ok && res.data?.success) {
+          if (res.data.spot) mergedSpotsMap.set(spot.id, res.data.spot);
           return 1;
         }
+        if (res.error) errors.push(`Rincón "${spot.name}": ${res.error}`);
         return 0;
       })
     );
@@ -264,15 +396,19 @@ export async function syncLocalDataToCloud(
   if (capsToPush.length > 0) {
     const capResults = await Promise.all(
       capsToPush.map(async (cap) => {
-        const res = await fetchApiJson<{ success: boolean; capsule?: MagnetCapsule }>('/api/capsules', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(cap),
-        });
-        if (res?.success) {
-          if (res.capsule) mergedCapsMap.set(cap.id, res.capsule);
+        const res = await fetchApiDetailed<{ success: boolean; capsule?: MagnetCapsule }>(
+          '/api/capsules',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cap),
+          }
+        );
+        if (res.ok && res.data?.success) {
+          if (res.data.capsule) mergedCapsMap.set(cap.id, res.data.capsule);
           return 1;
         }
+        if (res.error) errors.push(`Sitio "${cap.locationName}": ${res.error}`);
         return 0;
       })
     );
@@ -284,12 +420,13 @@ export async function syncLocalDataToCloud(
   if (localVisitors.length > 0) {
     const visitorResults = await Promise.all(
       localVisitors.map(async (v) => {
-        const res = await fetchApiJson<{ success: boolean }>('/api/guide-visitors', {
+        const res = await fetchApiDetailed<{ success: boolean }>('/api/guide-visitors', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(v),
         });
-        return res?.success ? 1 : 0;
+        if (!res.ok && res.error) errors.push(`Visitante "${v.name}": ${res.error}`);
+        return res.ok && res.data?.success ? 1 : 0;
       })
     );
     pushedVisitors = visitorResults.reduce<number>((sum, n) => sum + n, 0);
@@ -304,11 +441,13 @@ export async function syncLocalDataToCloud(
   saveLocalCapsules(safeCaps);
   saveLocalSpots(safeSpots);
 
-  try {
-    localStorage.setItem(CLOUD_MIGRATED_KEY, new Date().toISOString());
-    clearLocalDirty();
-  } catch {
-    // ignore
+  if (errors.length === 0) {
+    try {
+      localStorage.setItem(CLOUD_MIGRATED_KEY, new Date().toISOString());
+      clearLocalDirty();
+    } catch {
+      // ignore
+    }
   }
 
   return {
@@ -317,6 +456,7 @@ export async function syncLocalDataToCloud(
     pushedVisitors,
     capsules: safeCaps,
     spots: safeSpots,
+    errors,
   };
 }
 

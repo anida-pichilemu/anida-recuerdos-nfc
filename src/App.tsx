@@ -99,6 +99,7 @@ import {
   loadLocalSpots,
   loadVisitorProfile,
   markLocalDirty,
+  mergeUnsyncedLocalWithServer,
   saveLocalCapsules,
   saveLocalSpots,
   saveVisitorProfile,
@@ -534,13 +535,17 @@ export default function App() {
       if (hasCloudDb && Array.isArray(apiCaps) && Array.isArray(apiSpots)) {
         const safeCaps = apiCaps.length > 0 ? apiCaps : loadLocalCapsules();
         const safeSpots = apiSpots.length > 0 ? apiSpots : loadLocalSpots();
-        applyLoadedData(safeCaps, safeSpots);
+        const needsSync = hasPendingLocalSync(safeCaps, safeSpots);
+        const merged = mergeUnsyncedLocalWithServer(safeCaps, safeSpots);
+        applyLoadedData(merged.capsules, merged.spots);
 
         // Only push genuinely unsynced local-only items in the background (0 requests for normal visitors)
-        if (hasPendingLocalSync(safeCaps, safeSpots)) {
+        if (needsSync) {
           syncLocalDataToCloud(safeCaps, safeSpots).then((synced) => {
             if (cancelled) return;
-            if (synced.pushedSpots > 0 || synced.pushedCapsules > 0) {
+            if (synced.errors.length > 0) {
+              setCloudSyncNotice(`Error al sincronizar con D1: ${synced.errors[0]}`);
+            } else if (synced.pushedSpots > 0 || synced.pushedCapsules > 0) {
               applyLoadedData(synced.capsules, synced.spots);
               setCloudSyncNotice(
                 `Se sincronizaron ${synced.pushedCapsules} sitio(s) y ${synced.pushedSpots} rincón(es) locales a la base de datos compartida.`
@@ -1415,6 +1420,15 @@ export default function App() {
                       </strong>{' '}
                       Todos los sitios, rincones y cambios se guardan en la nube y se ven en cualquier cuenta o dispositivo.
                     </p>
+                  ) : backendHealth.dbBound && !backendHealth.ok ? (
+                    <p>
+                      <strong className="text-white">
+                        Enlace D1 detectado, pero hubo un error de esquema/consulta:
+                      </strong>{' '}
+                      <span className="font-mono text-amber-300">
+                        {backendHealth.d1Error || 'Error al consultar la base de datos D1.'}
+                      </span>
+                    </p>
                   ) : (
                     <p>
                       <strong className="text-white">
@@ -1428,7 +1442,15 @@ export default function App() {
                     </p>
                   )}
                   {cloudSyncNotice && (
-                    <p className="text-emerald-300 font-semibold">{cloudSyncNotice}</p>
+                    <p
+                      className={`font-semibold ${
+                        cloudSyncNotice.startsWith('Error') || cloudSyncNotice.startsWith('Aún')
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
+                      }`}
+                    >
+                      {cloudSyncNotice}
+                    </p>
                   )}
                 </div>
               </div>
@@ -1442,6 +1464,13 @@ export default function App() {
                     setCloudSyncNotice('');
                     try {
                       const boot = await fetchBootstrapData();
+                      setBackendHealth(boot.health);
+                      if (!boot.health.ok || !boot.health.dbBound) {
+                        setCloudSyncNotice(
+                          `Error al conectar con D1: ${boot.health.d1Error || 'Base D1 no disponible.'}`
+                        );
+                        return;
+                      }
                       const serverCaps = boot.capsules || [];
                       const serverSpots = boot.hiddenSpots || [];
                       const extra = await syncLocalDataToCloud(
@@ -1459,9 +1488,15 @@ export default function App() {
                         setHiddenSpots(extra.spots);
                         saveLocalSpots(extra.spots);
                       }
-                      setCloudSyncNotice(
-                        `Sincronización completa: ${extra.pushedCapsules} sitio(s) y ${extra.pushedSpots} rincón(es) en la base compartida.`
-                      );
+                      if (extra.errors.length > 0) {
+                        setCloudSyncNotice(
+                          `Error al guardar en D1 (${extra.pushedSpots} rincones, ${extra.pushedCapsules} sitios guardados): ${extra.errors[0]}`
+                        );
+                      } else {
+                        setCloudSyncNotice(
+                          `Sincronización completa: ${extra.pushedCapsules} sitio(s) y ${extra.pushedSpots} rincón(es) en la base compartida.`
+                        );
+                      }
                     } finally {
                       setIsSyncingCloud(false);
                     }
@@ -1483,6 +1518,8 @@ export default function App() {
                       setBackendHealth(h);
                       if (h.ok && h.dbBound) {
                         setCloudSyncNotice('Conexión D1 detectada. Ya puedes presionar "Sincronizar todo a la nube".');
+                      } else if (h.dbBound && h.d1Error) {
+                        setCloudSyncNotice(`Error D1: ${h.d1Error}`);
                       } else {
                         setCloudSyncNotice('Aún no se detecta el enlace D1 en Cloudflare Pages (asegúrate de enlazar en Producción y re-desplegar).');
                       }

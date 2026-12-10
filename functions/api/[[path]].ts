@@ -171,17 +171,36 @@ function computeDistanceKm(a: { lat: number; lng: number }, b: { lat: number; ln
 }
 
 const verifiedDbs = new WeakSet<object>();
-const initDbPromises = new WeakMap<object, Promise<void>>();
+const initDbPromises = new WeakMap<object, Promise<{ ok: boolean; error?: string }>>();
 
-async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
-  if (verifiedDbs.has(db)) return;
+async function ensureColumns(
+  db: D1Database,
+  table: string,
+  expectedCols: Array<{ name: string; ddl: string }>
+): Promise<void> {
+  try {
+    const info = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
+    const existing = new Set((info.results || []).map((r) => r.name));
+    if (existing.size === 0) return;
+    for (const col of expectedCols) {
+      if (!existing.has(col.name)) {
+        await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${col.ddl}`).run().catch(() => {});
+      }
+    }
+  } catch {
+    // ignore pragma issues
+  }
+}
+
+async function ensureSchemaAndSeed(db: D1Database): Promise<{ ok: boolean; error?: string }> {
+  if (verifiedDbs.has(db)) return { ok: true };
 
   const existingPromise = initDbPromises.get(db);
   if (existingPromise) {
     return existingPromise;
   }
 
-  const runInit = (async () => {
+  const runInit = (async (): Promise<{ ok: boolean; error?: string }> => {
     try {
       // Fast path: 1 single D1 query on cold isolate when tables & seed already exist
       try {
@@ -189,64 +208,95 @@ async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
           .prepare(`SELECT value FROM meta_flags WHERE key = 'seeded_v1'`)
           .first<{ value: string }>();
         if (seeded?.value) {
+          // Verify core tables actually exist and have expected columns
+          await ensureColumns(db, 'capsules', [
+            { name: 'mode', ddl: `mode TEXT NOT NULL DEFAULT 'turismo'` },
+            { name: 'code', ddl: `code TEXT NOT NULL DEFAULT ''` },
+            { name: 'title', ddl: `title TEXT NOT NULL DEFAULT ''` },
+            { name: 'location_name', ddl: `location_name TEXT NOT NULL DEFAULT ''` },
+            { name: 'data_json', ddl: `data_json TEXT NOT NULL DEFAULT '{}'` },
+            { name: 'updated_at', ddl: `updated_at TEXT NOT NULL DEFAULT ''` },
+          ]);
+          await ensureColumns(db, 'hidden_spots', [
+            { name: 'capsule_id', ddl: `capsule_id TEXT NOT NULL DEFAULT ''` },
+            { name: 'name', ddl: `name TEXT NOT NULL DEFAULT ''` },
+            { name: 'category', ddl: `category TEXT NOT NULL DEFAULT ''` },
+            { name: 'has_mini_site', ddl: `has_mini_site INTEGER NOT NULL DEFAULT 0` },
+            { name: 'data_json', ddl: `data_json TEXT NOT NULL DEFAULT '{}'` },
+            { name: 'updated_at', ddl: `updated_at TEXT NOT NULL DEFAULT ''` },
+          ]);
           verifiedDbs.add(db);
-          return;
+          return { ok: true };
         }
       } catch {
         // Table meta_flags does not exist yet — create schema below
       }
 
-      // Create all tables in a single D1 batch roundtrip
-      await db.batch([
-        db.prepare(`CREATE TABLE IF NOT EXISTS meta_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)`),
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS capsules (
-            id TEXT PRIMARY KEY,
-            mode TEXT NOT NULL DEFAULT 'turismo',
-            code TEXT NOT NULL,
-            title TEXT NOT NULL,
-            location_name TEXT NOT NULL,
-            data_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-          )`
-        ),
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS hidden_spots (
-            id TEXT PRIMARY KEY,
-            capsule_id TEXT NOT NULL,
-            name TEXT NOT NULL,
-            category TEXT NOT NULL,
-            has_mini_site INTEGER NOT NULL DEFAULT 0,
-            data_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-          )`
-        ),
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS spot_categories (
-            category TEXT PRIMARY KEY,
-            label TEXT NOT NULL,
-            best_time TEXT NOT NULL,
-            photo_tip TEXT NOT NULL,
-            sort_order INTEGER NOT NULL DEFAULT 0
-          )`
-        ),
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS guide_visitors (
-            visitor_id TEXT PRIMARY KEY,
-            email TEXT NOT NULL DEFAULT '',
-            visitor_type TEXT NOT NULL DEFAULT 'guia_visitante',
-            capsule_id TEXT NOT NULL,
-            data_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-          )`
-        ),
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS analytics_state (
-            id TEXT PRIMARY KEY,
-            data_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-          )`
-        ),
+      const ddlSqls = [
+        `CREATE TABLE IF NOT EXISTS meta_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+        `CREATE TABLE IF NOT EXISTS capsules (
+          id TEXT PRIMARY KEY,
+          mode TEXT NOT NULL DEFAULT 'turismo',
+          code TEXT NOT NULL,
+          title TEXT NOT NULL,
+          location_name TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`,
+        `CREATE TABLE IF NOT EXISTS hidden_spots (
+          id TEXT PRIMARY KEY,
+          capsule_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          category TEXT NOT NULL,
+          has_mini_site INTEGER NOT NULL DEFAULT 0,
+          data_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`,
+        `CREATE TABLE IF NOT EXISTS spot_categories (
+          category TEXT PRIMARY KEY,
+          label TEXT NOT NULL,
+          best_time TEXT NOT NULL,
+          photo_tip TEXT NOT NULL,
+          sort_order INTEGER NOT NULL DEFAULT 0
+        )`,
+        `CREATE TABLE IF NOT EXISTS guide_visitors (
+          visitor_id TEXT PRIMARY KEY,
+          email TEXT NOT NULL DEFAULT '',
+          visitor_type TEXT NOT NULL DEFAULT 'guia_visitante',
+          capsule_id TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`,
+        `CREATE TABLE IF NOT EXISTS analytics_state (
+          id TEXT PRIMARY KEY,
+          data_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`,
+      ];
+
+      try {
+        await db.batch(ddlSqls.map((sql) => db.prepare(sql)));
+      } catch {
+        for (const sql of ddlSqls) {
+          await db.prepare(sql).run();
+        }
+      }
+
+      await ensureColumns(db, 'capsules', [
+        { name: 'mode', ddl: `mode TEXT NOT NULL DEFAULT 'turismo'` },
+        { name: 'code', ddl: `code TEXT NOT NULL DEFAULT ''` },
+        { name: 'title', ddl: `title TEXT NOT NULL DEFAULT ''` },
+        { name: 'location_name', ddl: `location_name TEXT NOT NULL DEFAULT ''` },
+        { name: 'data_json', ddl: `data_json TEXT NOT NULL DEFAULT '{}'` },
+        { name: 'updated_at', ddl: `updated_at TEXT NOT NULL DEFAULT ''` },
+      ]);
+      await ensureColumns(db, 'hidden_spots', [
+        { name: 'capsule_id', ddl: `capsule_id TEXT NOT NULL DEFAULT ''` },
+        { name: 'name', ddl: `name TEXT NOT NULL DEFAULT ''` },
+        { name: 'category', ddl: `category TEXT NOT NULL DEFAULT ''` },
+        { name: 'has_mini_site', ddl: `has_mini_site INTEGER NOT NULL DEFAULT 0` },
+        { name: 'data_json', ddl: `data_json TEXT NOT NULL DEFAULT '{}'` },
+        { name: 'updated_at', ddl: `updated_at TEXT NOT NULL DEFAULT ''` },
       ]);
 
       const seededAfterCreate = await db
@@ -309,12 +359,25 @@ async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
             .prepare(`INSERT OR REPLACE INTO meta_flags (key, value) VALUES ('seeded_v1', ?)`)
             .bind(nowIso)
         );
-        await db.batch(seedStatements);
+        // Chunk seed statements into small batches of 5 to respect D1 batch limits
+        for (let i = 0; i < seedStatements.length; i += 5) {
+          const chunk = seedStatements.slice(i, i + 5);
+          try {
+            await db.batch(chunk);
+          } catch {
+            for (const stmt of chunk) {
+              await stmt.run();
+            }
+          }
+        }
       }
 
       verifiedDbs.add(db);
-    } catch (err) {
-      console.error('ensureSchemaAndSeed error:', err);
+      return { ok: true };
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      console.error('ensureSchemaAndSeed error:', msg);
+      return { ok: false, error: msg };
     } finally {
       initDbPromises.delete(db);
     }
@@ -851,13 +914,24 @@ async function handlePagesRequest(context: PagesContext): Promise<Response> {
 
   const resolvedDb = resolveD1Database(env);
 
-  // Health Check endpoint
+  // Health Check endpoint (verifies actual D1 schema & query execution)
   if (method === 'GET' && subPath === '/health') {
+    if (!resolvedDb.db) {
+      return jsonResponse({
+        ok: false,
+        backend: 'cloudflare-d1',
+        dbBound: false,
+        bindingName: null,
+        d1Error: 'No se encontró ningún binding D1 (DB) en Cloudflare Pages.',
+      });
+    }
+    const schemaStatus = await ensureSchemaAndSeed(resolvedDb.db);
     return jsonResponse({
-      ok: Boolean(resolvedDb.db),
+      ok: schemaStatus.ok,
       backend: 'cloudflare-d1',
-      dbBound: Boolean(resolvedDb.db),
+      dbBound: true,
       bindingName: resolvedDb.bindingName,
+      d1Error: schemaStatus.error || null,
     });
   }
 
@@ -869,11 +943,23 @@ async function handlePagesRequest(context: PagesContext): Promise<Response> {
         backend: 'cloudflare-d1',
         dbBound: false,
         bindingName: null,
+        d1Error: 'No se encontró ningún binding D1 (DB) en Cloudflare Pages.',
         capsules: [],
         hiddenSpots: [],
       });
     }
-    await ensureSchemaAndSeed(resolvedDb.db);
+    const schemaStatus = await ensureSchemaAndSeed(resolvedDb.db);
+    if (!schemaStatus.ok) {
+      return jsonResponse({
+        ok: false,
+        backend: 'cloudflare-d1',
+        dbBound: true,
+        bindingName: resolvedDb.bindingName,
+        d1Error: schemaStatus.error || 'Error al inicializar tablas en D1.',
+        capsules: [],
+        hiddenSpots: [],
+      });
+    }
     const [capsules, hiddenSpots] = await Promise.all([
       getAllCapsules(resolvedDb.db),
       getAllSpots(resolvedDb.db),
@@ -987,7 +1073,16 @@ async function handlePagesRequest(context: PagesContext): Promise<Response> {
     );
   }
 
-  await ensureSchemaAndSeed(db);
+  const schemaCheck = await ensureSchemaAndSeed(db);
+  if (!schemaCheck.ok) {
+    return jsonResponse(
+      {
+        error: schemaCheck.error || 'D1 schema initialization failed',
+        code: 'D1_SCHEMA_ERROR',
+      },
+      500
+    );
+  }
 
   // ---------------- CAPSULES ----------------
   if (method === 'GET' && subPath === '/capsules') {
@@ -999,22 +1094,32 @@ async function handlePagesRequest(context: PagesContext): Promise<Response> {
     if (!newCap || !newCap.id || !newCap.locationName) {
       return jsonResponse({ error: 'Missing required fields' }, 400);
     }
-    await db
-      .prepare(
-        `INSERT OR REPLACE INTO capsules (id, mode, code, title, location_name, data_json, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        newCap.id,
-        newCap.mode || 'turismo',
-        newCap.code || newCap.id.toUpperCase(),
-        newCap.title || newCap.locationName,
-        newCap.locationName,
-        JSON.stringify(newCap),
-        new Date().toISOString()
-      )
-      .run();
-    return jsonResponse({ success: true, capsule: newCap });
+    try {
+      await db
+        .prepare(
+          `INSERT OR REPLACE INTO capsules (id, mode, code, title, location_name, data_json, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          newCap.id,
+          newCap.mode || 'turismo',
+          newCap.code || newCap.id.toUpperCase(),
+          newCap.title || newCap.locationName,
+          newCap.locationName,
+          JSON.stringify(newCap),
+          new Date().toISOString()
+        )
+        .run();
+      return jsonResponse({ success: true, capsule: newCap });
+    } catch (err: any) {
+      return jsonResponse(
+        {
+          error: err?.message || 'Error al guardar sitio en D1',
+          code: 'D1_WRITE_ERROR',
+        },
+        500
+      );
+    }
   }
 
   if (method === 'DELETE' && segments[0] === 'capsules' && segments[1]) {
@@ -1103,11 +1208,18 @@ async function handlePagesRequest(context: PagesContext): Promise<Response> {
       return jsonResponse({ error: 'Nombre y sector obligatorios.' }, 400);
     }
     const id = spot.id || `spot-${Date.now()}`;
-    const existingRow = await db
-      .prepare(`SELECT data_json FROM hidden_spots WHERE id = ?`)
-      .bind(id)
-      .first<{ data_json: string }>();
-    const existing = existingRow ? (JSON.parse(existingRow.data_json) as HiddenSpot) : undefined;
+    let existing: HiddenSpot | undefined;
+    try {
+      const existingRow = await db
+        .prepare(`SELECT data_json FROM hidden_spots WHERE id = ?`)
+        .bind(id)
+        .first<{ data_json: string }>();
+      if (existingRow?.data_json) {
+        existing = JSON.parse(existingRow.data_json) as HiddenSpot;
+      }
+    } catch {
+      existing = undefined;
+    }
 
     const saved: HiddenSpot = {
       ...(existing || {}),
@@ -1127,23 +1239,32 @@ async function handlePagesRequest(context: PagesContext): Promise<Response> {
         : existing?.recentCheckins ?? [],
     };
 
-    await db
-      .prepare(
-        `INSERT OR REPLACE INTO hidden_spots (id, capsule_id, name, category, has_mini_site, data_json, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        saved.id,
-        saved.capsuleId,
-        saved.name,
-        saved.category,
-        saved.hasMiniSite ? 1 : 0,
-        JSON.stringify(saved),
-        new Date().toISOString()
-      )
-      .run();
-
-    return jsonResponse({ success: true, spot: saved });
+    try {
+      await db
+        .prepare(
+          `INSERT OR REPLACE INTO hidden_spots (id, capsule_id, name, category, has_mini_site, data_json, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          saved.id,
+          saved.capsuleId,
+          saved.name,
+          saved.category,
+          saved.hasMiniSite ? 1 : 0,
+          JSON.stringify(saved),
+          new Date().toISOString()
+        )
+        .run();
+      return jsonResponse({ success: true, spot: saved });
+    } catch (err: any) {
+      return jsonResponse(
+        {
+          error: err?.message || 'Error al guardar rincón en D1',
+          code: 'D1_WRITE_ERROR',
+        },
+        500
+      );
+    }
   }
 
   if (

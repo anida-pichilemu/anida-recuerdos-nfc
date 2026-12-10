@@ -30,7 +30,9 @@ import {
 import {
   browserEnrichLocation,
   deleteLocalCapsule,
+  fetchApiDetailed,
   fetchApiJson,
+  markLocalDirty,
   upsertLocalCapsule,
 } from '../utils/apiFallback';
 
@@ -381,12 +383,15 @@ export default function NfcLinkCreator({
     };
 
     try {
-      await fetchApiJson('/api/capsules', {
+      const apiRes = await fetchApiDetailed('/api/capsules', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newCapsule),
       });
       upsertLocalCapsule(newCapsule);
+      if (!apiRes.ok) {
+        markLocalDirty();
+      }
 
       onCapsuleCreated(newCapsule);
       const nfcUrl = buildNfcUrl(newCapsule.id);
