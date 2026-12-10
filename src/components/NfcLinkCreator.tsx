@@ -577,14 +577,23 @@ export default function NfcLinkCreator({
       {/* Base URL / Domain Bar for Physical NFC Recording */}
       <div className={`${cardCls} p-4 space-y-3`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className={`text-sm font-bold flex items-center gap-2 ${headingCls}`}>
-              <Link2 className="w-4 h-4 text-amber-500 shrink-0" />
-              <span>Creador de Sitios y Links para Chips NFC</span>
-            </h2>
-            <p className={`text-[11px] mt-0.5 ${mutedCls}`}>
-              Genera links únicos por sitio para grabar en tus chips NTAG213/NTAG215 (cada escaneo físico abre el álbum y registra métricas reales).
-            </p>
+          <div className="flex items-center gap-3">
+            <div className="bg-white/10 p-1 rounded-xl border border-white/10 shrink-0">
+              <img
+                src="/assets/aistudio/Anida_Recuerdos_b0f50b4b.webp"
+                alt="ANIDA Recuerdos"
+                className="h-8 w-auto object-contain brightness-110"
+              />
+            </div>
+            <div>
+              <h2 className={`text-sm font-bold flex items-center gap-2 ${headingCls}`}>
+                <Link2 className="w-4 h-4 text-amber-500 shrink-0" />
+                <span>Creador de Sitios y Links para Chips NFC</span>
+              </h2>
+              <p className={`text-[11px] mt-0.5 ${mutedCls}`}>
+                Genera links únicos por sitio para grabar en tus chips NTAG213/NTAG215 (cada escaneo físico abre el álbum y registra métricas reales).
+              </p>
+            </div>
           </div>
 
           <button

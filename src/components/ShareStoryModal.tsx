@@ -169,17 +169,25 @@ export default function ShareStoryModal({
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, 1080, 1920);
 
-      ctx.fillStyle = '#f59e0b';
-      ctx.font = 'bold 30px sans-serif';
-      ctx.fillText(
-        `ANIDA RECUERDOS  ·  ${capsule.locationName.toUpperCase()}`,
-        72,
-        120
-      );
+      const logoImg = await loadCanvasImage('/assets/aistudio/Anida_Recuerdos_b0f50b4b.webp');
+      if (logoImg) {
+        const logoAspect = logoImg.width / logoImg.height;
+        const logoH = 72;
+        const logoW = logoH * logoAspect;
+        ctx.drawImage(logoImg, 72, 70, logoW, logoH);
+      } else {
+        ctx.fillStyle = '#f59e0b';
+        ctx.font = 'bold 30px sans-serif';
+        ctx.fillText(
+          `ANIDA RECUERDOS  ·  ${capsule.locationName.toUpperCase()}`,
+          72,
+          120
+        );
+      }
 
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 64px sans-serif';
-      ctx.fillText(capsule.title.slice(0, 28), 72, 200);
+      ctx.fillText(capsule.title.slice(0, 28), 72, 195);
 
       ctx.fillStyle = '#a8a29e';
       ctx.font = '500 30px sans-serif';
@@ -309,17 +317,24 @@ export default function ShareStoryModal({
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
       <div className="bg-white text-stone-900 rounded-3xl max-w-4xl w-full p-5 md:p-7 shadow-2xl max-h-[92vh] overflow-y-auto space-y-5">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h3 className="text-lg md:text-xl font-extrabold text-stone-950">
-              Compartir historia
-            </h3>
-            <p className="text-xs text-stone-500">
-              Envía "{capsule.title}" en orden de{' '}
-              <span className="font-semibold text-stone-800">
-                {sortLabel(sortMode).toLowerCase()}
-              </span>
-            </p>
+        <div className="flex items-center justify-between gap-3 border-b border-stone-100 pb-3">
+          <div className="flex items-center gap-3">
+            <img
+              src="/assets/aistudio/Anida_Recuerdos_b0f50b4b.webp"
+              alt="ANIDA Recuerdos"
+              className="h-10 w-auto object-contain shrink-0"
+            />
+            <div>
+              <h3 className="text-lg md:text-xl font-extrabold text-stone-950">
+                Compartir historia
+              </h3>
+              <p className="text-xs text-stone-500">
+                Envía "{capsule.title}" en orden de{' '}
+                <span className="font-semibold text-stone-800">
+                  {sortLabel(sortMode).toLowerCase()}
+                </span>
+              </p>
+            </div>
           </div>
           <button
             type="button"

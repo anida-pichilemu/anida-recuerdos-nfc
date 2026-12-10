@@ -1130,12 +1130,12 @@ export default function App() {
     : [];
 
   const isEvento = capsule?.mode === 'evento';
-  const accentBg = isEvento ? 'bg-indigo-600' : 'bg-amber-600';
-  const accentHover = isEvento ? 'hover:bg-indigo-700' : 'hover:bg-amber-700';
-  const accentText = isEvento ? 'text-indigo-700' : 'text-amber-700';
+  const accentBg = isEvento ? 'bg-indigo-600' : 'bg-[#7a5839]';
+  const accentHover = isEvento ? 'hover:bg-indigo-700' : 'hover:bg-[#684a2f]';
+  const accentText = isEvento ? 'text-indigo-700' : 'text-[#7a5839]';
 
   return (
-    <div className="min-h-screen bg-[#0a0a0b] text-stone-900 flex flex-col items-center p-0 sm:p-4 md:p-6 selection:bg-amber-500 selection:text-white">
+    <div className="min-h-screen bg-[#0a0a0b] text-stone-900 flex flex-col items-center p-0 sm:p-4 md:p-6 selection:bg-[#7a5839] selection:text-white">
       {/* ===================================================================== */}
       {/* HIDDEN BACKEND PANEL: ROLES & CURATED HIDDEN SPOTS CONFIGURATOR       */}
       {/* ===================================================================== */}
@@ -1305,11 +1305,16 @@ export default function App() {
             onPointerLeave={cancelBrandHold}
             onPointerCancel={cancelBrandHold}
             onDoubleClick={() => setShowPasswordModal(true)}
-            className="relative font-display font-extrabold text-lg tracking-tight text-stone-950 whitespace-nowrap shrink-0 cursor-pointer select-none py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 rounded"
+            className="relative flex items-center gap-2 shrink-0 cursor-pointer select-none py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 rounded group"
+            title="ANIDA Recuerdos (Mantén presionado para panel de administración)"
           >
-            ANIDA Recuerdos
+            <img
+              src="/assets/aistudio/Anida_Recuerdos_b0f50b4b.webp"
+              alt="ANIDA Recuerdos - Conocer, Amar, Proteger"
+              className="h-10 md:h-12 w-auto max-w-[190px] sm:max-w-[240px] object-contain transition-transform group-hover:scale-[1.02]"
+            />
             {isHoldingBrand && (
-              <span className="absolute left-0 right-0 bottom-0 h-0.5 bg-amber-600 rounded-full" />
+              <span className="absolute left-0 right-0 bottom-0 h-0.5 bg-amber-600 rounded-full animate-pulse" />
             )}
           </button>
 
@@ -1320,7 +1325,7 @@ export default function App() {
                 onClick={() => setActiveView('home')}
                 className={`whitespace-nowrap shrink-0 transition-colors hover:text-stone-950 py-1 ${
                   activeView === 'home' && galleryLayout !== 'spots'
-                    ? 'text-stone-950 font-semibold underline decoration-amber-600 decoration-2 underline-offset-8'
+                    ? 'text-[#6b4c31] font-bold underline decoration-[#7a5839] decoration-2 underline-offset-8'
                     : ''
                 }`}
               >
@@ -1332,7 +1337,7 @@ export default function App() {
               onClick={() => setActiveView('keychain')}
               className={`whitespace-nowrap shrink-0 transition-colors hover:text-stone-950 py-1 flex items-center gap-1.5 ${
                 activeView === 'keychain'
-                  ? 'text-stone-950 font-semibold underline decoration-amber-600 decoration-2 underline-offset-8'
+                  ? 'text-[#6b4c31] font-bold underline decoration-[#7a5839] decoration-2 underline-offset-8'
                   : ''
               }`}
             >
@@ -1378,28 +1383,28 @@ export default function App() {
             {/* Editorial Place Header */}
             <section className="bg-white border-b border-stone-200 px-4 md:px-8 py-6 md:py-7">
               <div className="max-w-5xl mx-auto flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
-                <div className="space-y-2 max-w-2xl">
+                <div className="space-y-2.5 max-w-2xl">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
-                    <span className="inline-flex items-center gap-1 font-medium text-stone-700">
-                      <MapPin className={`w-3.5 h-3.5 ${accentText}`} />
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#7a5839] bg-[#7a5839]/10 px-2.5 py-0.5 rounded-lg border border-[#7a5839]/20">
+                      <MapPin className="w-3.5 h-3.5 text-[#7a5839]" />
                       {capsule.locationName}
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono">
+                    <span aria-hidden="true" className="text-stone-300">·</span>
+                    <span className="font-mono text-stone-600">
                       {photoCount}/{maxPhotos} fotos · {videoCount}/{maxVideos} videos
                     </span>
-                    <span aria-hidden="true">·</span>
+                    <span aria-hidden="true" className="text-stone-300">·</span>
                     <button
                       type="button"
                       onClick={() => setShowPlaceInfoModal(true)}
-                      className={`font-semibold ${accentText} hover:underline inline-flex items-center gap-1`}
+                      className="font-semibold text-[#7a5839] hover:text-[#583d25] hover:underline inline-flex items-center gap-1"
                     >
                       <BookOpen className="w-3.5 h-3.5" />
                       <span>Historia del lugar</span>
                     </button>
                   </div>
 
-                  <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-stone-950 tracking-tight leading-tight">
+                  <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold tracking-tight leading-tight text-[#68492e]">
                     {capsule.title}
                   </h1>
 
@@ -1431,7 +1436,7 @@ export default function App() {
                     }}
                     className="px-4 py-2.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-stone-900 text-xs font-semibold transition flex items-center gap-1.5 min-h-[42px] whitespace-nowrap"
                   >
-                    <Share2 className="w-3.5 h-3.5 text-amber-600" />
+                    <Share2 className="w-3.5 h-3.5 text-[#7a5839]" />
                     <span>Compartir</span>
                   </button>
                   {role === 'propietario' && (
@@ -2387,6 +2392,90 @@ export default function App() {
             )}
           </main>
         )}
+
+        {/* ===================================================================== */}
+        {/* EDITORIAL BRAND FOOTER                                                */}
+        {/* ===================================================================== */}
+        <footer className="mt-auto bg-[#f6f3eb] border-t border-[#7a5839]/20 px-6 md:px-10 py-8 text-stone-800 space-y-6">
+          <div className="max-w-5xl mx-auto flex flex-col md:flex-row items-center md:items-start justify-between gap-6 text-center md:text-left">
+            {/* Logo and Tagline */}
+            <div className="space-y-2 flex flex-col items-center md:items-start max-w-sm">
+              <img
+                src="/assets/aistudio/Anida_Recuerdos_b0f50b4b.webp"
+                alt="ANIDA Recuerdos - Conocer, Amar, Proteger"
+                className="h-12 md:h-14 w-auto object-contain"
+              />
+              <p className="text-[11px] text-stone-600 leading-relaxed">
+                Cápsulas del tiempo físico-digitales con tecnología NFC que transforman souvenirs artesanales en memorias vivas de cada territorio.
+              </p>
+            </div>
+
+            {/* Motivational territorial quote */}
+            <div className="max-w-md bg-white/80 backdrop-blur-sm border border-[#7a5839]/25 rounded-2xl p-4 shadow-sm text-left space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#7a5839]">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>La Memoria de Nuestros Rincones</span>
+              </div>
+              <blockquote className="text-xs text-stone-700 italic leading-relaxed">
+                "Viajar es sembrar recuerdos; volver a ellos es florecer. Cada imán ANIDA guarda la brisa, las olas y la historia irrepetible de quienes habitan y visitan el litoral chileno."
+              </blockquote>
+              <div className="text-[10px] text-stone-500 font-mono pt-1.5 border-t border-stone-200/60 flex items-center justify-between">
+                <span>Pichilemu · Secano Costero · Chile</span>
+                <span className="text-[#7a5839] font-semibold">Hecho con identidad local</span>
+              </div>
+            </div>
+
+            {/* Quick links & badge */}
+            <div className="flex flex-col items-center md:items-end space-y-2 text-xs">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                Ecosistema ANIDA
+              </span>
+              <a
+                href="https://anida-web.anida-pichilemu.workers.dev/"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-[#7a5839] hover:text-[#583d25] hover:underline"
+              >
+                <span>Visitar anida-web oficial</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setShowPlaceInfoModal(true)}
+                className="text-stone-600 hover:text-stone-950 transition"
+              >
+                Historia patrimonial de {capsule?.locationName || 'Pichilemu'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView('home');
+                  setGalleryLayout('spots');
+                }}
+                className="text-stone-600 hover:text-stone-950 transition"
+              >
+                Explorar rincones ocultos
+              </button>
+              <div className="pt-1">
+                <span className="inline-block text-[10px] font-mono px-3 py-1 rounded-full bg-[#7a5839]/10 text-[#7a5839] font-bold border border-[#7a5839]/20">
+                  NFC Phygital Experience
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="max-w-5xl mx-auto pt-4 border-t border-stone-300/60 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-stone-500">
+            <p>
+              © {new Date().getFullYear()} ANIDA Recuerdos. Todos los derechos reservados.
+            </p>
+            <p className="flex items-center gap-1 font-mono text-[10px]">
+              <span>Lote activo:</span>
+              <strong className="text-stone-800">{capsule?.code || 'PICH-042'}</strong>
+              <span>·</span>
+              <span>{capsule?.locationName || 'Pichilemu'}</span>
+            </p>
+          </div>
+        </footer>
       </div>
 
       {/* ===================================================================== */}
@@ -2934,12 +3023,16 @@ export default function App() {
       {showPasswordModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-6 animate-fadeIn">
           <div className="bg-neutral-900 border border-neutral-700 rounded-3xl p-6 text-white max-w-sm w-full shadow-2xl text-center space-y-4">
-            <div className="w-12 h-12 bg-amber-500/20 text-amber-400 rounded-2xl mx-auto flex items-center justify-center">
-              <Lock className="w-6 h-6" />
+            <div className="w-28 h-14 mx-auto flex items-center justify-center p-2 bg-white/5 rounded-2xl border border-white/10">
+              <img
+                src="/assets/aistudio/Anida_Recuerdos_b0f50b4b.webp"
+                alt="ANIDA Recuerdos"
+                className="w-full h-full object-contain brightness-125"
+              />
             </div>
-            <h3 className="text-lg font-extrabold">Acceso Modo Prueba</h3>
+            <h3 className="text-lg font-extrabold">Acceso Administración ANIDA</h3>
             <p className="text-xs text-neutral-400">
-              Ingresa la clave para alternar entre vista de dueño y visitante.
+              Ingresa la clave maestra para acceder al creador de links, observatorio de métricas y manual técnico.
             </p>
 
             <form onSubmit={handleVerifyPassword} className="space-y-3">

@@ -218,14 +218,23 @@ Protocolo de Creación de Lotes, Programación NFC y Soporte Técnico
       {/* Top Bar with Navigation Tabs */}
       <div className={`${cardCls} p-4 space-y-3`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className={`text-sm font-bold flex items-center gap-2 ${textMain}`}>
-              <Briefcase className="w-4 h-4 text-amber-500" />
-              <span>Dossier Comercial, Pitch CORFO & Manual Técnico Completo</span>
-            </h2>
-            <p className={`text-[11px] mt-0.5 ${textMuted}`}>
-              Documentación viva del proyecto para postulaciones públicas, reuniones con municipalidades y mantenimiento del sistema.
-            </p>
+          <div className="flex items-center gap-3">
+            <div className="bg-white/10 p-1 rounded-xl border border-white/10 shrink-0">
+              <img
+                src="/assets/aistudio/Anida_Recuerdos_b0f50b4b.webp"
+                alt="ANIDA Recuerdos"
+                className="h-9 w-auto object-contain brightness-110"
+              />
+            </div>
+            <div>
+              <h2 className={`text-sm font-bold flex items-center gap-2 ${textMain}`}>
+                <Briefcase className="w-4 h-4 text-amber-500 shrink-0" />
+                <span>Dossier Comercial, Pitch CORFO & Manual Técnico Completo</span>
+              </h2>
+              <p className={`text-[11px] mt-0.5 ${textMuted}`}>
+                Documentación viva del proyecto para postulaciones públicas, reuniones con municipalidades y mantenimiento del sistema.
+              </p>
+            </div>
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
