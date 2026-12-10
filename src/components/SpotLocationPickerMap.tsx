@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { HiddenSpot, MemoryItem } from '../types';
+import { browserSearchPlaces, fetchApiJson } from '../utils/apiFallback';
 
 interface SearchResultItem {
   name: string;
@@ -332,14 +333,16 @@ export const SpotLocationPickerMap: React.FC<SpotLocationPickerMapProps> = ({
     if (!searchQuery.trim()) return;
     setIsSearching(true);
     try {
-      const res = await fetch(
+      const apiData = await fetchApiJson<{ results?: SearchResultItem[] }>(
         `/api/geocode/search?q=${encodeURIComponent(
           searchQuery.trim()
         )}&capsuleId=${encodeURIComponent(capsuleId)}`
       );
-      if (res.ok) {
-        const data = await res.json();
-        setSearchResults(Array.isArray(data.results) ? data.results : []);
+      if (apiData && Array.isArray(apiData.results)) {
+        setSearchResults(apiData.results);
+      } else {
+        const localResults = await browserSearchPlaces(searchQuery.trim(), locationName);
+        setSearchResults(localResults);
       }
     } catch {
       setSearchResults([]);

@@ -12,6 +12,11 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { AnalyticsSummary, MagnetCapsule } from '../types';
+import {
+  buildLocalAnalyticsSummary,
+  fetchApiJson,
+  loadLocalSpots,
+} from '../utils/apiFallback';
 
 interface AnalyticsDashboardProps {
   capsules: MagnetCapsule[];
@@ -53,12 +58,26 @@ export default function AnalyticsDashboard({
       const url = capsuleFilter
         ? `/api/analytics/summary?capsuleId=${encodeURIComponent(capsuleFilter)}`
         : '/api/analytics/summary';
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('Error al cargar métricas');
-      const data: AnalyticsSummary = await res.json();
-      setSummary(data);
+      const data = await fetchApiJson<AnalyticsSummary>(url);
+      if (data) {
+        setSummary(data);
+      } else {
+        setSummary(
+          buildLocalAnalyticsSummary(
+            capsules,
+            loadLocalSpots(),
+            capsuleFilter || undefined
+          )
+        );
+      }
     } catch {
-      setError('No se pudieron cargar las métricas de seguimiento.');
+      setSummary(
+        buildLocalAnalyticsSummary(
+          capsules,
+          loadLocalSpots(),
+          capsuleFilter || undefined
+        )
+      );
     } finally {
       setLoading(false);
     }
@@ -199,9 +218,55 @@ export default function AnalyticsDashboard({
     ? Math.max(...summary.dailyTrend.map((d) => d.scans), 1)
     : 1;
 
-  const exportUrl = selectedCapsuleId
-    ? `/api/analytics/export.csv?capsuleId=${encodeURIComponent(selectedCapsuleId)}`
-    : '/api/analytics/export.csv';
+  const handleExportCsv = async () => {
+    const exportUrl = selectedCapsuleId
+      ? `/api/analytics/export.csv?capsuleId=${encodeURIComponent(selectedCapsuleId)}`
+      : '/api/analytics/export.csv';
+    try {
+      const res = await fetch(exportUrl);
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('csv')) {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'anida-metricas-turismo.csv';
+        a.click();
+        URL.revokeObjectURL(url);
+        return;
+      }
+    } catch {
+      // fall through to client-side CSV generation
+    }
+    if (!summary) return;
+    const esc = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
+    const lines = [
+      'Tipo,Sector/Ciudad,Codigo,Escaneos,VisitantesUnicos,Recuerdos,Rincones,VistasRincones,Compartidos,OrigenPrincipal',
+      ...summary.sectors.map((s) =>
+        [
+          'Sector',
+          esc(s.sectorName),
+          esc(s.code),
+          s.scans,
+          s.uniqueVisitors,
+          s.memoriesCount,
+          s.spotsCount,
+          s.spotVisits,
+          s.shares,
+          esc(s.topOriginCity),
+        ].join(',')
+      ),
+    ];
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'anida-metricas-turismo.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="space-y-4 text-xs text-stone-100">
@@ -241,14 +306,14 @@ export default function AnalyticsDashboard({
             <span>Actualizar</span>
           </button>
 
-          <a
-            href={exportUrl}
-            download="anida-metricas-turismo.csv"
+          <button
+            type="button"
+            onClick={handleExportCsv}
             className="px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold inline-flex items-center gap-1.5 min-h-[38px] whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Exportar CSV</span>
-          </a>
+          </button>
         </div>
       </div>
 

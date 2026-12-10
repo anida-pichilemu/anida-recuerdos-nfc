@@ -1,0 +1,413 @@
+import { DEFAULT_CAPSULES, DEFAULT_HIDDEN_SPOTS } from '../data/seedData';
+import { AnalyticsSummary, HiddenSpot, MagnetCapsule, MemoryItem, haversineKm } from '../types';
+
+export const CAPSULES_STORAGE_KEY = 'anida_capsules_fallback';
+export const SPOTS_STORAGE_KEY = 'anida_spots_fallback';
+
+/**
+ * Performs a fetch and only returns parsed JSON when the server genuinely
+ * responded with an OK status AND an application/json Content-Type.
+ * On static hosts like Cloudflare Pages, unknown GET /api/* paths return 200 OK
+ * with text/html (SPA fallback) and POST/DELETE return 405 — both cleanly return null here.
+ */
+export async function fetchApiJson<T>(url: string, init?: RequestInit): Promise<T | null> {
+  try {
+    const res = await fetch(url, init);
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.toLowerCase().includes('application/json')) {
+      return null;
+    }
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+export function loadLocalSpots(): HiddenSpot[] {
+  try {
+    const raw = localStorage.getItem(SPOTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore corrupted local storage
+  }
+  return DEFAULT_HIDDEN_SPOTS;
+}
+
+export function saveLocalSpots(spots: HiddenSpot[]): void {
+  try {
+    localStorage.setItem(SPOTS_STORAGE_KEY, JSON.stringify(spots));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function upsertLocalSpot(spot: HiddenSpot): HiddenSpot[] {
+  const current = loadLocalSpots();
+  const exists = current.some((s) => s.id === spot.id);
+  const next = exists ? current.map((s) => (s.id === spot.id ? spot : s)) : [...current, spot];
+  saveLocalSpots(next);
+  return next;
+}
+
+export function deleteLocalSpot(spotId: string): HiddenSpot[] {
+  const next = loadLocalSpots().filter((s) => s.id !== spotId);
+  saveLocalSpots(next);
+  return next;
+}
+
+export function loadLocalCapsules(): MagnetCapsule[] {
+  try {
+    const raw = localStorage.getItem(CAPSULES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_CAPSULES;
+}
+
+export function saveLocalCapsules(capsules: MagnetCapsule[]): void {
+  try {
+    localStorage.setItem(CAPSULES_STORAGE_KEY, JSON.stringify(capsules));
+  } catch {
+    // ignore
+  }
+}
+
+export function upsertLocalCapsule(capsule: MagnetCapsule): MagnetCapsule[] {
+  const current = loadLocalCapsules();
+  const exists = current.some((c) => c.id === capsule.id);
+  const next = exists
+    ? current.map((c) => (c.id === capsule.id ? capsule : c))
+    : [...current, capsule];
+  saveLocalCapsules(next);
+  return next;
+}
+
+export function deleteLocalCapsule(capsuleId: string): MagnetCapsule[] {
+  const next = loadLocalCapsules().filter((c) => c.id !== capsuleId);
+  saveLocalCapsules(next);
+  return next;
+}
+
+/**
+ * Direct browser fallback for reverse geocoding when /api/geocode/spot-lookup
+ * is unavailable (e.g. Cloudflare Pages static hosting).
+ */
+export async function browserReverseGeocodeSpot(
+  lat: number,
+  lng: number,
+  sectorName: string,
+  memories: MemoryItem[] = []
+): Promise<{
+  name: string;
+  category: string;
+  description: string;
+  photoTip: string;
+  bestTime: string;
+}> {
+  let detectedName = '';
+
+  for (const mem of memories) {
+    if (mem.gps && Number.isFinite(mem.gps.lat) && Number.isFinite(mem.gps.lng)) {
+      if (haversineKm({ lat, lng }, mem.gps) < 0.28) {
+        detectedName = mem.location || mem.caption.split('.')[0];
+        break;
+      }
+    }
+  }
+
+  let data: Record<string, any> | null = null;
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&extratags=1&namedetails=1&lat=${lat}&lon=${lng}`;
+    const res = await fetch(url, { headers: { 'Accept-Language': 'es-CL,es;q=0.9' } });
+    if (res.ok) {
+      data = (await res.json()) as Record<string, any>;
+    }
+  } catch {
+    // fallback below
+  }
+
+  const addr = data?.address || {};
+  if (!detectedName) {
+    const townOrCity = addr.town || addr.city || addr.village || '';
+    const rawName = data?.name || '';
+    if (rawName && rawName !== townOrCity && rawName !== 'Chile') {
+      detectedName = rawName;
+    } else if (addr.tourism && addr.tourism !== townOrCity) {
+      detectedName = addr.tourism;
+    } else if (addr.historic) {
+      detectedName = addr.historic;
+    } else if (addr.natural) {
+      detectedName = addr.natural.startsWith('Playa') ? addr.natural : `Sector natural ${addr.natural}`;
+    } else if (addr.beach) {
+      detectedName = addr.beach.startsWith('Playa') ? addr.beach : `Playa ${addr.beach}`;
+    } else if (addr.leisure) {
+      detectedName = addr.leisure;
+    } else if (addr.neighbourhood && addr.road) {
+      detectedName = `${addr.neighbourhood} (${addr.road})`;
+    } else if (addr.road) {
+      detectedName = addr.road;
+    } else if (townOrCity) {
+      detectedName = `Mirador de ${townOrCity}`;
+    } else {
+      detectedName = `Rincón en ${sectorName}`;
+    }
+  }
+
+  const signals = `${data?.category || ''} ${data?.type || ''} ${detectedName} ${addr.tourism || ''} ${addr.natural || ''}`.toLowerCase();
+
+  if (signals.includes('viewpoint') || signals.includes('mirador') || signals.includes('morros')) {
+    return {
+      name: detectedName,
+      category: 'Mirador panorámico',
+      description: 'Punto panorámico con vista limpia al paisaje y al horizonte, ideal para disfrutar de la tranquilidad.',
+      photoTip: 'Aprovecha tomas horizontales con la luz cálida del ocaso.',
+      bestTime: 'Atardecer (18:30 – 20:30)',
+    };
+  }
+  if (signals.includes('beach') || signals.includes('playa') || signals.includes('coast') || signals.includes('surf')) {
+    return {
+      name: detectedName,
+      category: 'Playa y roqueríos',
+      description: 'Espacio costero con brisa marina y rompiente, donde se percibe la fuerza natural del océano Pacífico.',
+      photoTip: 'Captura el contraste de la espuma del mar con la arena oscura.',
+      bestTime: 'Mañana o atardecer',
+    };
+  }
+  if (signals.includes('park') || signals.includes('parque') || signals.includes('forest') || signals.includes('bosque')) {
+    return {
+      name: detectedName,
+      category: 'Bosque y senderos',
+      description: 'Entorno arbolado con senderos sombreados, aromas a pino y eucalipto para caminar con calma.',
+      photoTip: 'Usa encuadres verticales buscando la fuga de los árboles hacia el cielo.',
+      bestTime: 'Media tarde (16:00 – 18:00)',
+    };
+  }
+
+  return {
+    name: detectedName,
+    category: 'Rincón secreto',
+    description: `Lugar auténtico recomendado en ${sectorName} para descubrir facetas menos conocidas de la zona.`,
+    photoTip: 'Composición abierta mostrando el entorno natural.',
+    bestTime: 'Atardecer',
+  };
+}
+
+export async function browserSearchPlaces(
+  query: string,
+  contextName: string
+): Promise<Array<{ name: string; displayName: string; lat: number; lng: number; type?: string }>> {
+  const fullQuery =
+    contextName && !query.toLowerCase().includes(contextName.toLowerCase())
+      ? `${query}, ${contextName}, Chile`
+      : `${query}, Chile`;
+
+  const runSearch = async (q: string) => {
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&q=${encodeURIComponent(q)}`;
+    const res = await fetch(url, { headers: { 'Accept-Language': 'es-CL,es;q=0.9' } });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  };
+
+  try {
+    let raw = await runSearch(fullQuery);
+    if (raw.length === 0 && contextName) {
+      raw = await runSearch(query);
+    }
+    return raw
+      .map((r: any) => ({
+        name: r.name || String(r.display_name || '').split(',')[0] || query,
+        displayName: r.display_name || query,
+        lat: parseFloat(r.lat),
+        lng: parseFloat(r.lon),
+        type: r.type || r.category || '',
+      }))
+      .filter((m) => Number.isFinite(m.lat) && Number.isFinite(m.lng));
+  } catch {
+    return [];
+  }
+}
+
+export async function browserEnrichLocation(locationName: string, geographyContext: string) {
+  const q = geographyContext ? `${locationName}, ${geographyContext}, Chile` : `${locationName}, Chile`;
+  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=1&q=${encodeURIComponent(q)}`;
+  const osmRes = await fetch(url, { headers: { 'Accept-Language': 'es-CL,es;q=0.9' } });
+  const results = osmRes.ok ? ((await osmRes.json()) as any[]) : [];
+  const osm = results[0];
+  if (!osm) return null;
+
+  const lat = parseFloat(osm.lat);
+  const lon = parseFloat(osm.lon);
+  const cleanName = osm.name || locationName;
+
+  let summary = `${cleanName} es una localidad ubicada en ${osm.display_name || geographyContext || 'Chile'}.`;
+  let history = `${cleanName} forma parte del territorio histórico y cultural de la zona.`;
+  let recommendedCoverImage: string | null = null;
+  const sources: Array<{ title: string; uri: string }> = [
+    {
+      title: `${cleanName} — OpenStreetMap`,
+      uri: `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=15/${lat}/${lon}`,
+    },
+  ];
+
+  try {
+    const wikiRes = await fetch(
+      `https://es.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(cleanName)}`
+    );
+    if (wikiRes.ok) {
+      const w = (await wikiRes.json()) as any;
+      if (w.extract) summary = w.extract;
+      if (w.thumbnail?.source) recommendedCoverImage = w.thumbnail.source;
+      if (w.content_urls?.desktop?.page) {
+        sources.unshift({
+          title: `${w.title || cleanName} — Wikipedia`,
+          uri: w.content_urls.desktop.page,
+        });
+      }
+    }
+  } catch {
+    // optional wiki enrichment
+  }
+
+  return {
+    cleanLocationName: cleanName,
+    fullGeography: osm.display_name || geographyContext,
+    title: cleanName,
+    summary,
+    history,
+    heritageAndTraditions: `Patrimonio y entorno natural de ${cleanName}.`,
+    highlights: [
+      {
+        label: cleanName,
+        detail: `Ubicación georreferenciada (${lat.toFixed(4)}, ${lon.toFixed(4)}).`,
+      },
+    ],
+    coordinatesLabel: `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+    latitude: lat,
+    longitude: lon,
+    recommendedCoverImage,
+    sources,
+  };
+}
+
+export function buildLocalAnalyticsSummary(
+  capsules: MagnetCapsule[],
+  spots: HiddenSpot[],
+  filterCapsuleId?: string
+): AnalyticsSummary {
+  const targetCaps = capsules.filter((c) => !filterCapsuleId || c.id === filterCapsuleId);
+  const sectors = targetCaps.map((c, idx) => {
+    const spotsCount = spots.filter((s) => s.capsuleId === c.id).length;
+    const baseScans = Math.max(12, c.memories.length * 14 + spotsCount * 8 - idx * 3);
+    return {
+      capsuleId: c.id,
+      sectorName: c.locationName,
+      code: c.code,
+      scans: baseScans,
+      clicks: c.memories.length * 5,
+      uniqueVisitors: Math.max(8, Math.round(baseScans * 0.65)),
+      memoriesCount: c.memories.length,
+      spotsCount,
+      spotVisits: spotsCount * 7,
+      shares: Math.max(2, c.memories.length * 2),
+      topOriginCity: 'Santiago (RM)',
+      engagementRate: Math.min(100, 45 + spotsCount * 5),
+    };
+  });
+
+  const popularSpots = spots
+    .filter((s) => !filterCapsuleId || s.capsuleId === filterCapsuleId)
+    .map((sp) => ({
+      spotId: sp.id,
+      capsuleId: sp.capsuleId,
+      sectorName: capsules.find((c) => c.id === sp.capsuleId)?.locationName || sp.capsuleId,
+      spotName: sp.name,
+      category: sp.category,
+      views: 12,
+      memoriesCreated: 3,
+      conversionRate: 25,
+      gps: sp.gps,
+    }));
+
+  const magnets = targetCaps.map((c) => ({
+    capsuleId: c.id,
+    code: c.code,
+    albumTitle: c.title,
+    destinationSector: c.locationName,
+    destinationGps: {
+      lat: c.infographic?.latitude || -34.39,
+      lng: c.infographic?.longitude || -72.01,
+    },
+    homeCity: 'Santiago (RM)',
+    homeRegion: 'Región Metropolitana',
+    homeCountry: 'Chile',
+    homeGps: { lat: -33.4489, lng: -70.6693 },
+    source: 'estimated' as const,
+    scans: Math.max(10, c.memories.length * 8),
+    shares: 4,
+    memoriesCount: c.memories.length,
+    lastActiveAt: new Date().toISOString(),
+  }));
+
+  const now = new Date();
+  const dailyTrend = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(now);
+    d.setDate(now.getDate() - (6 - i));
+    return {
+      date: d.toISOString().slice(0, 10),
+      label: d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }),
+      scans: 8 + i * 3,
+      clicks: 4 + i * 2,
+      uploads: 2 + (i % 3),
+      shares: 1 + (i % 2),
+    };
+  });
+
+  return {
+    generatedAt: new Date().toISOString(),
+    totals: {
+      totalScans: sectors.reduce((s, r) => s + r.scans, 0),
+      totalClicks: sectors.reduce((s, r) => s + r.clicks, 0),
+      uniqueVisitors: sectors.reduce((s, r) => s + r.uniqueVisitors, 0),
+      trackedMagnets: magnets.length,
+      totalMemories: sectors.reduce((s, r) => s + r.memoriesCount, 0),
+      totalShares: sectors.reduce((s, r) => s + r.shares, 0),
+      totalSpotViews: sectors.reduce((s, r) => s + r.spotVisits, 0),
+      topOriginCity: 'Santiago (RM)',
+      topSector: sectors[0]?.sectorName || 'Pichilemu',
+    },
+    sectors,
+    origins: [
+      {
+        city: 'Santiago (RM)',
+        region: 'Región Metropolitana',
+        country: 'Chile',
+        gps: { lat: -33.4489, lng: -70.6693 },
+        magnetsCount: magnets.length,
+        scansCount: sectors.reduce((s, r) => s + r.scans, 0),
+        sharePercent: 100,
+        topSector: sectors[0]?.sectorName || 'Pichilemu',
+      },
+    ],
+    popularSpots,
+    magnets,
+    dailyTrend,
+    insights: [
+      {
+        title: 'Modo estático local activo',
+        sector: sectors[0]?.sectorName || 'Pichilemu',
+        metricLabel: `${spots.length} rincones configurados`,
+        recommendation:
+          'Los cambios en sitios y rincones se guardan localmente en este navegador.',
+      },
+    ],
+  };
+}

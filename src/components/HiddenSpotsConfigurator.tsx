@@ -20,6 +20,12 @@ import {
 import { HiddenSpot, MagnetCapsule } from '../types';
 import { CoverPresetOption } from './NfcLinkCreator';
 import { SpotLocationPickerMap } from './SpotLocationPickerMap';
+import {
+  browserReverseGeocodeSpot,
+  deleteLocalSpot,
+  fetchApiJson,
+  upsertLocalSpot,
+} from '../utils/apiFallback';
 
 interface HiddenSpotsConfiguratorProps {
   capsules: MagnetCapsule[];
@@ -299,28 +305,41 @@ export default function HiddenSpotsConfigurator({
     setSpotLng(String(lng.toFixed(6)));
     setStatusMessage('');
 
-    // If creating a new spot (or explicitly re-detecting), auto-fill context from map
+    // If creating a new spot, auto-fill context from map
     if (!editingSpotId) {
       setIsDetecting(true);
       setDetectedBanner('');
       try {
-        const res = await fetch(
+        let data = await fetchApiJson<{
+          name?: string;
+          category?: string;
+          description?: string;
+          photoTip?: string;
+          bestTime?: string;
+        }>(
           `/api/geocode/spot-lookup?lat=${lat}&lng=${lng}&capsuleId=${encodeURIComponent(
             selectedCapsuleId
           )}`
         );
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.name) {
-            setSpotName(data.name);
-            if (data.category) setSpotCategory(data.category);
-            if (data.description) setSpotDescription(data.description);
-            if (data.photoTip) setSpotPhotoTip(data.photoTip);
-            if (data.bestTime) setSpotBestTime(data.bestTime);
-            setDetectedBanner(
-              `Detectado en el mapa: "${data.name}" (${data.category})`
-            );
-          }
+
+        if (!data?.name) {
+          data = await browserReverseGeocodeSpot(
+            lat,
+            lng,
+            activeCapsule?.locationName || 'este sector',
+            activeCapsule?.memories || []
+          );
+        }
+
+        if (data?.name) {
+          setSpotName(data.name);
+          if (data.category) setSpotCategory(data.category);
+          if (data.description) setSpotDescription(data.description);
+          if (data.photoTip) setSpotPhotoTip(data.photoTip);
+          if (data.bestTime) setSpotBestTime(data.bestTime);
+          setDetectedBanner(
+            `Detectado en el mapa: "${data.name}" (${data.category})`
+          );
         }
       } catch {
         // silent fallback: coordinates are still updated
@@ -329,7 +348,7 @@ export default function HiddenSpotsConfigurator({
       }
     } else {
       setDetectedBanner(
-        `Nueva ubicación marcada en el mapa (${lat.toFixed(5)}, ${lng.toFixed(5)}). Guarda para actualizar.`
+        `Nueva ubicación marcada (${lat.toFixed(5)}, ${lng.toFixed(5)}). Presiona "Actualizar rincón" o "Guardar como nuevo".`
       );
     }
   };
@@ -375,14 +394,16 @@ export default function HiddenSpotsConfigurator({
     }
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveSpotRecord = async (forceAsNew: boolean) => {
     if (!spotName.trim() || !selectedCapsuleId) return;
     setIsSaving(true);
     setStatusMessage('');
 
-    const payload = {
-      ...(editingSpotId ? { id: editingSpotId } : {}),
+    const isUpdate = Boolean(editingSpotId) && !forceAsNew;
+    const spotId = isUpdate && editingSpotId ? editingSpotId : `spot-${Date.now()}`;
+
+    const spotRecord: HiddenSpot = {
+      id: spotId,
       capsuleId: selectedCapsuleId,
       name: spotName.trim(),
       category: spotCategory.trim() || 'Rincón oculto',
@@ -402,29 +423,38 @@ export default function HiddenSpotsConfigurator({
     };
 
     try {
-      const res = await fetch('/api/hidden-spots', {
+      const apiData = await fetchApiJson<{ spot?: HiddenSpot }>('/api/hidden-spots', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(spotRecord),
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.spot) {
-          const wasUpdate = Boolean(editingSpotId);
-          onSpotSaved(data.spot, wasUpdate);
-          setStatusMessage(
-            wasUpdate
-              ? `Rincón "${data.spot.name}" actualizado.`
-              : `Rincón "${data.spot.name}" guardado en la guía.`
-          );
-          resetDraft();
-        }
-      }
+
+      const savedSpot = apiData?.spot || spotRecord;
+      upsertLocalSpot(savedSpot);
+      onSpotSaved(savedSpot, isUpdate);
+      resetDraft();
+      setStatusMessage(
+        isUpdate
+          ? `Rincón "${savedSpot.name}" actualizado.`
+          : `Rincón "${savedSpot.name}" guardado en la guía.`
+      );
     } catch {
-      setStatusMessage('No se pudo guardar el rincón.');
+      upsertLocalSpot(spotRecord);
+      onSpotSaved(spotRecord, isUpdate);
+      resetDraft();
+      setStatusMessage(
+        isUpdate
+          ? `Rincón "${spotRecord.name}" actualizado en este navegador.`
+          : `Rincón "${spotRecord.name}" guardado en este navegador.`
+      );
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveSpotRecord(false);
   };
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -432,24 +462,22 @@ export default function HiddenSpotsConfigurator({
   const handleDelete = async (spotId: string, spotLabel?: string) => {
     setStatusMessage('');
     try {
-      const res = await fetch(`/api/hidden-spots/${encodeURIComponent(spotId)}`, {
-        method: 'DELETE',
-      });
-      if (res.ok) {
-        onSpotDeleted(spotId);
-        setConfirmDeleteId(null);
-        if (editingSpotId === spotId) {
-          resetDraft();
-        }
-        setStatusMessage(
-          spotLabel ? `Rincón "${spotLabel}" eliminado.` : 'Rincón eliminado.'
-        );
-      } else {
-        setStatusMessage('No se pudo eliminar el rincón en el servidor.');
-      }
+      await fetchApiJson<{ success?: boolean }>(
+        `/api/hidden-spots/${encodeURIComponent(spotId)}`,
+        { method: 'DELETE' }
+      );
     } catch {
-      setStatusMessage('Error de conexión al intentar eliminar el rincón.');
+      // fallback to local storage deletion
     }
+    deleteLocalSpot(spotId);
+    onSpotDeleted(spotId);
+    setConfirmDeleteId(null);
+    if (editingSpotId === spotId) {
+      resetDraft();
+    }
+    setStatusMessage(
+      spotLabel ? `Rincón "${spotLabel}" eliminado.` : 'Rincón eliminado.'
+    );
   };
 
   return (
@@ -656,11 +684,12 @@ export default function HiddenSpotsConfigurator({
               {editingSpotId && (
                 <button
                   type="button"
-                  onClick={resetDraft}
-                  className="text-[11px] text-neutral-400 hover:text-white inline-flex items-center gap-1"
+                  onClick={() => setEditingSpotId(null)}
+                  className="px-2.5 py-1 rounded-md bg-neutral-800 hover:bg-neutral-700 border border-neutral-600 text-[11px] font-semibold text-amber-300 hover:text-amber-200 inline-flex items-center gap-1"
+                  title="Cambiar a modo crear rincón nuevo conservando los datos actuales"
                 >
-                  <X className="w-3 h-3" />
-                  <span>Nuevo rincón</span>
+                  <Plus className="w-3 h-3" />
+                  <span>Guardar como nuevo</span>
                 </button>
               )}
             </div>
@@ -936,15 +965,27 @@ export default function HiddenSpotsConfigurator({
               </button>
 
               {editingSpotId && (
-                <button
-                  type="button"
-                  onClick={() => handleDelete(editingSpotId, spotName)}
-                  className="py-2.5 px-3.5 rounded-lg bg-red-600/90 hover:bg-red-500 text-white font-bold text-xs transition inline-flex items-center justify-center gap-1.5 min-h-[40px] whitespace-nowrap"
-                  title="Eliminar este rincón del mapa"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Eliminar</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={!spotName.trim() || isSaving}
+                    onClick={() => saveSpotRecord(true)}
+                    className="py-2.5 px-3.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs disabled:opacity-50 transition inline-flex items-center justify-center gap-1.5 min-h-[40px] whitespace-nowrap"
+                    title="Guardar estos datos como un nuevo rincón independiente sin sobrescribir el existente"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Guardar como nuevo</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(editingSpotId, spotName)}
+                    className="py-2.5 px-3.5 rounded-lg bg-red-600/90 hover:bg-red-500 text-white font-bold text-xs transition inline-flex items-center justify-center gap-1.5 min-h-[40px] whitespace-nowrap"
+                    title="Eliminar este rincón del mapa"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Eliminar</span>
+                  </button>
+                </>
               )}
             </div>
 

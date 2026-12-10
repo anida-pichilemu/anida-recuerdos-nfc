@@ -26,6 +26,12 @@ import {
   MagnetCapsule,
   VerticalMode,
 } from '../types';
+import {
+  browserEnrichLocation,
+  deleteLocalCapsule,
+  fetchApiJson,
+  upsertLocalCapsule,
+} from '../utils/apiFallback';
 
 export interface CoverPresetOption {
   label: string;
@@ -216,7 +222,7 @@ export default function NfcLinkCreator({
     setCreateError('');
 
     try {
-      const res = await fetch('/api/enrich-location', {
+      let data = await fetchApiJson<any>('/api/enrich-location', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -224,11 +230,12 @@ export default function NfcLinkCreator({
           geographyContext: geographyContext.trim(),
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      if (!data) {
+        data = await browserEnrichLocation(siteName.trim(), geographyContext.trim());
+      }
+      if (!data) {
         setEnrichFeedback(
-          data?.error ||
-            'No se encontró coincidencia automática. Puedes completar los datos manualmente.'
+          'No se encontró coincidencia automática. Puedes completar los datos manualmente.'
         );
         return;
       }
@@ -361,16 +368,12 @@ export default function NfcLinkCreator({
     };
 
     try {
-      const res = await fetch('/api/capsules', {
+      await fetchApiJson('/api/capsules', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newCapsule),
       });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        setCreateError(err?.error || 'No se pudo guardar el sitio.');
-        return;
-      }
+      upsertLocalCapsule(newCapsule);
 
       onCapsuleCreated(newCapsule);
       const nfcUrl = buildNfcUrl(newCapsule.id);
@@ -489,13 +492,12 @@ export default function NfcLinkCreator({
     if (capsules.length <= 1) return;
     setDeletingId(capsuleId);
     try {
-      const res = await fetch(`/api/capsules/${encodeURIComponent(capsuleId)}`, {
+      await fetchApiJson(`/api/capsules/${encodeURIComponent(capsuleId)}`, {
         method: 'DELETE',
       });
-      if (res.ok) {
-        onCapsuleDeleted(capsuleId);
-        setConfirmDeleteId(null);
-      }
+      deleteLocalCapsule(capsuleId);
+      onCapsuleDeleted(capsuleId);
+      setConfirmDeleteId(null);
     } finally {
       setDeletingId(null);
     }

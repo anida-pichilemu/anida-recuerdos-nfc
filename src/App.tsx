@@ -76,6 +76,17 @@ import NfcLinkCreator from './components/NfcLinkCreator';
 import HiddenSpotsConfigurator from './components/HiddenSpotsConfigurator';
 import SiteSupportViewer from './components/SiteSupportViewer';
 import AdminManualAndPitch from './components/AdminManualAndPitch';
+import { DEFAULT_CAPSULES, DEFAULT_HIDDEN_SPOTS } from './data/seedData';
+import {
+  deleteLocalCapsule,
+  deleteLocalSpot,
+  fetchApiJson,
+  loadLocalCapsules,
+  loadLocalSpots,
+  saveLocalCapsules,
+  saveLocalSpots,
+  upsertLocalCapsule,
+} from './utils/apiFallback';
 
 const COVER_PRESETS = [
   {
@@ -318,143 +329,18 @@ export default function App() {
 
     const loadData = async () => {
       let loadedCapsules: MagnetCapsule[] = [];
-      let loadedSpots: HiddenSpot[] = [];
+      let loadedSpots: HiddenSpot[] | null = null;
 
-      try {
-        const resCaps = await fetch('/api/capsules');
-        if (resCaps.ok) {
-          const data = await resCaps.json();
-          if (Array.isArray(data) && data.length > 0) {
-            loadedCapsules = data;
-          }
+      const apiCaps = await fetchApiJson<MagnetCapsule[]>('/api/capsules');
+      if (Array.isArray(apiCaps) && apiCaps.length > 0) {
+        loadedCapsules = apiCaps;
+        saveLocalCapsules(apiCaps);
+      } else {
+        loadedCapsules = loadLocalCapsules();
+        if (loadedCapsules.length === 0) {
+          loadedCapsules = DEFAULT_CAPSULES;
         }
-      } catch {
-        // ignore
-      }
-
-      if (loadedCapsules.length === 0) {
-        try {
-          const localStored = localStorage.getItem('anida_capsules_fallback');
-          if (localStored) {
-            loadedCapsules = JSON.parse(localStored);
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      if (loadedCapsules.length === 0) {
-        loadedCapsules = [
-          {
-            id: 'pichilemu-042',
-            tagUrl: 'anida.cl/r/pichilemu-042',
-            mode: 'turismo',
-            code: 'PICH-042',
-            title: 'Pichilemu y Punta de Lobos',
-            subtitle: 'ANIDA Recuerdos • Capital del Surf y Patrimonio Costero',
-            batch: 'Pichilemu • Lote #042',
-            locationName: 'Pichilemu',
-            coverImage: '/src/assets/images/pichilemu_punta_lobos_1796838162273.jpg',
-            pin: '1234',
-            maxSlots: 35,
-            maxPhotos: 30,
-            maxVideos: 5,
-            infographic: {
-              fullGeography: 'Pichilemu, Provincia de Cardenal Caro, Región de O’Higgins, Chile',
-              summary: 'Pichilemu, capital mundial del surf, combina arquitectura patrimonial y extensas playas de arena gris.',
-              history: 'Consolidación urbana a fines del siglo XIX bajo el impulso de Agustín Ross Edwards.',
-              heritageAndTraditions: 'Monumentos Históricos Nacionales como el Centro Cultural Agustín Ross y Punta de Lobos.',
-              highlights: [
-                { label: 'Punta de Lobos', detail: 'Reserva Mundial de Surf con olas icónicas.' },
-                { label: 'Parque Agustín Ross', detail: 'Monumento Histórico Nacional frente al mar.' },
-              ],
-              coordinatesLabel: '34°23′07″S 72°00′18″O',
-              latitude: -34.3853,
-              longitude: -72.005,
-              sources: [{ title: 'Municipalidad de Pichilemu', uri: 'https://www.pichilemu.cl/' }],
-            },
-            memories: [
-              {
-                id: 'm1',
-                type: 'image',
-                orientation: 'landscape',
-                featured: true,
-                url: '/src/assets/images/pichilemu_punta_lobos_1796838162273.jpg',
-                caption: 'Atardecer dorado frente a Los Morros en Punta de Lobos.',
-                date: '15 Feb 2026',
-                timestamp: '2026-02-15T19:45:00',
-                dayLabel: 'Día 1',
-                location: 'Punta de Lobos, Pichilemu',
-                gps: { lat: -34.4285, lng: -72.0392 },
-              },
-              {
-                id: 'm2',
-                type: 'image',
-                orientation: 'portrait',
-                url: '/src/assets/images/memory_vertical_surf_cliff_1796841152290.jpg',
-                caption: 'Caminata por la pasarela de madera después de la última sesión.',
-                date: '16 Feb 2026',
-                timestamp: '2026-02-16T10:15:00',
-                dayLabel: 'Día 2',
-                location: 'Mirador Sur, Punta de Lobos',
-                gps: { lat: -34.4312, lng: -72.0375 },
-              },
-              {
-                id: 'm3',
-                type: 'image',
-                orientation: 'square',
-                url: '/src/assets/images/memory_square_coastal_picnic_1796841153123.jpg',
-                caption: 'Desayuno tranquilo en la terraza mirando el Pacífico.',
-                date: '17 Feb 2026',
-                timestamp: '2026-02-17T09:30:00',
-                dayLabel: 'Día 3',
-                location: 'La Puntilla, Pichilemu',
-                gps: { lat: -34.3818, lng: -72.0148 },
-              },
-            ],
-          },
-          {
-            id: 'ciruelos-015',
-            tagUrl: 'anida.cl/r/ciruelos-015',
-            mode: 'turismo',
-            code: 'CIR-015',
-            title: 'Tardes en Ciruelos',
-            subtitle: 'Álbum personal · Patrimonio Rural',
-            batch: 'Ciruelos • Lote #015',
-            locationName: 'Ciruelos',
-            coverImage: '/src/assets/images/ciruelos_iglesia_rural_1796838161985.jpg',
-            pin: '5678',
-            maxSlots: 35,
-            maxPhotos: 30,
-            maxVideos: 5,
-            infographic: {
-              fullGeography: 'Ciruelos, Comuna de Pichilemu, Región de O’Higgins, Chile',
-              summary: 'Localidad rural histórica con arquitectura de adobe y tradición campesina.',
-              history: 'Centro religioso y comunitario del secano costero.',
-              heritageAndTraditions: 'Parroquia San Andrés y Museo del Niño Rural.',
-              highlights: [{ label: 'Parroquia San Andrés', detail: 'Templo rural tradicional en adobe.' }],
-              coordinatesLabel: '34°25′12″S 71°54′30″O',
-              latitude: -34.42,
-              longitude: -71.91,
-              sources: [],
-            },
-            memories: [
-              {
-                id: 'mc1',
-                type: 'image',
-                orientation: 'landscape',
-                featured: true,
-                url: '/src/assets/images/ciruelos_iglesia_rural_1796838161985.jpg',
-                caption: 'Fachada histórica de la Iglesia de Ciruelos.',
-                date: '10 Feb 2026',
-                timestamp: '2026-02-10T14:00:00',
-                dayLabel: 'Día 1',
-                location: 'Ciruelos Centro',
-                gps: { lat: -34.42, lng: -71.91 },
-              },
-            ],
-          },
-        ];
+        saveLocalCapsules(loadedCapsules);
       }
 
       setCapsules(loadedCapsules);
@@ -468,38 +354,16 @@ export default function App() {
         setSpotCapsuleId(found.id);
       }
 
-      try {
-        const resSpots = await fetch('/api/hidden-spots');
-        if (resSpots.ok) {
-          const spots = await resSpots.json();
-          if (Array.isArray(spots)) loadedSpots = spots;
+      const apiSpots = await fetchApiJson<HiddenSpot[]>('/api/hidden-spots');
+      if (Array.isArray(apiSpots)) {
+        loadedSpots = apiSpots;
+        saveLocalSpots(apiSpots);
+      } else {
+        loadedSpots = loadLocalSpots();
+        if (!Array.isArray(loadedSpots) || loadedSpots.length === 0) {
+          loadedSpots = DEFAULT_HIDDEN_SPOTS;
         }
-      } catch {
-        // ignore
-      }
-
-      if (loadedSpots.length === 0) {
-        try {
-          const localSpots = localStorage.getItem('anida_spots_fallback');
-          if (localSpots) loadedSpots = JSON.parse(localSpots);
-        } catch {
-          // ignore
-        }
-      }
-
-      if (loadedSpots.length === 0) {
-        loadedSpots = [
-          {
-            id: 'spot-1',
-            capsuleId: 'pichilemu-042',
-            name: 'Mirador Secreto de los Pescadores',
-            category: 'Mirador Panorámico',
-            description: 'Un rincón escondido entre los acantilados con vista perfecta a las rompientes del sur.',
-            photoTip: 'Ideal para capturar la puesta de sol con plano abierto.',
-            imageUrl: '/src/assets/images/pichilemu_punta_lobos_1796838162273.jpg',
-            gps: { lat: -34.432, lng: -72.038 },
-          },
-        ];
+        saveLocalSpots(loadedSpots);
       }
       setHiddenSpots(loadedSpots);
     };
@@ -632,25 +496,12 @@ export default function App() {
   };
 
   const persistCapsule = async (updatedCap: MagnetCapsule) => {
-    try {
-      const res = await fetch('/api/capsules', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatedCap),
-      });
-      if (!res.ok) throw new Error('API persist failed');
-    } catch {
-      // Fallback localStorage for static hosting
-      try {
-        const stored = localStorage.getItem('anida_capsules_fallback');
-        let list: MagnetCapsule[] = stored ? JSON.parse(stored) : capsules;
-        list = list.map((c) => (c.id === updatedCap.id ? updatedCap : c));
-        if (!list.some((c) => c.id === updatedCap.id)) list.push(updatedCap);
-        localStorage.setItem('anida_capsules_fallback', JSON.stringify(list));
-      } catch {
-        // ignore
-      }
-    }
+    upsertLocalCapsule(updatedCap);
+    await fetchApiJson('/api/capsules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updatedCap),
+    });
   };
 
   const buildSlug = (name: string) =>
@@ -751,35 +602,40 @@ export default function App() {
   };
 
   const handleSpotSavedFromConfigurator = (savedSpot: HiddenSpot, isUpdate: boolean) => {
-    setHiddenSpots((prev) =>
-      isUpdate
+    setHiddenSpots((prev) => {
+      const next = isUpdate
         ? prev.map((s) => (s.id === savedSpot.id ? savedSpot : s))
-        : [...prev, savedSpot]
-    );
+        : [...prev, savedSpot];
+      saveLocalSpots(next);
+      return next;
+    });
     setAnalyticsRefreshSignal((n) => n + 1);
   };
 
   const handleSpotDeletedFromConfigurator = (spotId: string) => {
-    setHiddenSpots((prev) => prev.filter((s) => s.id !== spotId));
+    setHiddenSpots((prev) => {
+      const next = prev.filter((s) => s.id !== spotId);
+      saveLocalSpots(next);
+      return next;
+    });
     setConfirmDeleteSpotId((prev) => (prev === spotId ? null : prev));
     setFocusedSpotId((prev) => (prev === spotId ? null : prev));
     setAnalyticsRefreshSignal((n) => n + 1);
   };
 
   const handleDeleteHiddenSpotFromApp = async (spotId: string) => {
-    try {
-      const res = await fetch(`/api/hidden-spots/${encodeURIComponent(spotId)}`, {
-        method: 'DELETE',
-      });
-      if (res.ok) {
-        setHiddenSpots((prev) => prev.filter((s) => s.id !== spotId));
-        setConfirmDeleteSpotId((prev) => (prev === spotId ? null : prev));
-        setFocusedSpotId((prev) => (prev === spotId ? null : prev));
-        setAnalyticsRefreshSignal((n) => n + 1);
-      }
-    } catch {
-      // ignore network error
-    }
+    await fetchApiJson(`/api/hidden-spots/${encodeURIComponent(spotId)}`, {
+      method: 'DELETE',
+    });
+    deleteLocalSpot(spotId);
+    setHiddenSpots((prev) => {
+      const next = prev.filter((s) => s.id !== spotId);
+      saveLocalSpots(next);
+      return next;
+    });
+    setConfirmDeleteSpotId((prev) => (prev === spotId ? null : prev));
+    setFocusedSpotId((prev) => (prev === spotId ? null : prev));
+    setAnalyticsRefreshSignal((n) => n + 1);
   };
 
   const handleStartMemoryAtSpot = (spot: HiddenSpot) => {
@@ -812,13 +668,19 @@ export default function App() {
   };
 
   const handleCapsuleCreatedFromCreator = (newCap: MagnetCapsule) => {
-    setCapsules((prev) => [...prev, newCap]);
+    setCapsules((prev) => {
+      const next = [...prev, newCap];
+      saveLocalCapsules(next);
+      return next;
+    });
     setAnalyticsRefreshSignal((n) => n + 1);
   };
 
   const handleCapsuleDeletedFromCreator = (deletedId: string) => {
+    deleteLocalCapsule(deletedId);
     setCapsules((prev) => {
       const next = prev.filter((c) => c.id !== deletedId);
+      saveLocalCapsules(next);
       if (activeTagId === deletedId && next.length > 0) {
         setActiveTagId(next[0].id);
         setCapsule(next[0]);
