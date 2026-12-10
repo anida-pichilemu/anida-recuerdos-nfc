@@ -15,6 +15,7 @@ import {
   QrCode,
   Radio,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
@@ -142,6 +143,10 @@ export default function NfcLinkCreator({
     coverPresets[0]?.url || '/src/assets/images/pichilemu_punta_lobos_1796838162273.jpg'
   );
   const [siteSpotifyUrl, setSiteSpotifyUrl] = useState<string>('');
+  const [siteOwnerName, setSiteOwnerName] = useState<string>('');
+  const [siteOwnerPhone, setSiteOwnerPhone] = useState<string>('');
+  const [siteOwnerEmail, setSiteOwnerEmail] = useState<string>('');
+  const [siteOwnerWebsite, setSiteOwnerWebsite] = useState<string>('');
   const [includeStarterMemory, setIncludeStarterMemory] = useState<boolean>(true);
   const [enrichedSources, setEnrichedSources] = useState<
     Array<{ title: string; uri: string }>
@@ -186,6 +191,8 @@ export default function NfcLinkCreator({
     `${normalizedBase}/?lugar=${encodeURIComponent(id)}`;
   const buildOwnerUrl = (id: string) =>
     `${normalizedBase}/?lugar=${encodeURIComponent(id)}&configurador=1`;
+  const buildPortalUrl = (id: string) =>
+    `${normalizedBase}/?lugar=${encodeURIComponent(id)}&portal=1`;
 
   const resolvedPreviewSlug = siteSlug.trim()
     ? slugifyPlace(siteSlug)
@@ -318,6 +325,10 @@ export default function NfcLinkCreator({
       locationName: cleanName,
       coverImage: siteCover,
       ...(siteSpotifyUrl.trim() ? { spotifyUrl: siteSpotifyUrl.trim() } : {}),
+      ...(siteOwnerName.trim() ? { ownerName: siteOwnerName.trim() } : {}),
+      ...(siteOwnerPhone.trim() ? { ownerPhone: siteOwnerPhone.trim() } : {}),
+      ...(siteOwnerEmail.trim() ? { ownerEmail: siteOwnerEmail.trim() } : {}),
+      ...(siteOwnerWebsite.trim() ? { ownerWebsite: siteOwnerWebsite.trim() } : {}),
       pin: String(Math.floor(1000 + Math.random() * 9000)),
       maxSlots: DEFAULT_MAX_PHOTOS + DEFAULT_MAX_VIDEOS,
       maxPhotos: DEFAULT_MAX_PHOTOS,
@@ -506,7 +517,7 @@ export default function NfcLinkCreator({
   const handleExportCsv = () => {
     const esc = (val: string) => `"${String(val).replace(/"/g, '""')}"`;
     const rows = [
-      'Sitio,Titulo,Codigo,Slug,Modo,Link_Chip_NFC,Link_Configurador_Dueno',
+      'Sitio,Titulo,Codigo,Slug,Modo,Link_Chip_NFC,Link_Configurador_Dueno,Link_Portal_Dueno_QR',
       ...capsules.map((c) =>
         [
           esc(c.locationName),
@@ -516,6 +527,7 @@ export default function NfcLinkCreator({
           esc(c.mode),
           esc(buildNfcUrl(c.id)),
           esc(buildOwnerUrl(c.id)),
+          esc(buildPortalUrl(c.id)),
         ].join(',')
       ),
     ];
@@ -925,6 +937,44 @@ export default function NfcLinkCreator({
               </div>
             </div>
 
+            <div className="space-y-2 pt-1 border-t border-neutral-800/40">
+              <span className={`block text-[11px] font-bold ${labelCls}`}>
+                Datos de contacto y web del dueño / administrador (opcional)
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={siteOwnerName}
+                  onChange={(e) => setSiteOwnerName(e.target.value)}
+                  placeholder="Nombre del dueño / negocio"
+                  className={`w-full rounded-lg px-2.5 py-1.5 text-xs ${subSurfaceCls}`}
+                />
+                <input
+                  type="text"
+                  value={siteOwnerPhone}
+                  onChange={(e) => setSiteOwnerPhone(e.target.value)}
+                  placeholder="Teléfono / WhatsApp"
+                  className={`w-full rounded-lg px-2.5 py-1.5 text-xs ${subSurfaceCls}`}
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="email"
+                  value={siteOwnerEmail}
+                  onChange={(e) => setSiteOwnerEmail(e.target.value)}
+                  placeholder="Correo electrónico"
+                  className={`w-full rounded-lg px-2.5 py-1.5 text-xs ${subSurfaceCls}`}
+                />
+                <input
+                  type="url"
+                  value={siteOwnerWebsite}
+                  onChange={(e) => setSiteOwnerWebsite(e.target.value)}
+                  placeholder="Página web (https://...)"
+                  className={`w-full rounded-lg px-2.5 py-1.5 text-xs ${subSurfaceCls}`}
+                />
+              </div>
+            </div>
+
             <label className={`flex items-center gap-2 text-[11px] cursor-pointer ${labelCls}`}>
               <input
                 type="checkbox"
@@ -1229,18 +1279,18 @@ export default function NfcLinkCreator({
 
                     {/* NFC Chip URL row + action buttons */}
                     <div
-                      className={`rounded-lg p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                      className={`rounded-lg p-3 flex flex-col gap-2.5 ${
                         isDark
                           ? 'bg-neutral-900 border border-neutral-800'
                           : 'bg-stone-50 border border-stone-200'
                       }`}
                     >
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 w-full space-y-0.5">
                         <span className={`text-[10px] font-semibold block ${mutedCls}`}>
                           Link para grabar en chip NFC
                         </span>
                         <code
-                          className={`text-[11px] font-mono break-all select-all ${
+                          className={`text-[11px] font-mono break-all select-all block leading-relaxed ${
                             isDark ? 'text-amber-300' : 'text-stone-900'
                           }`}
                         >
@@ -1248,7 +1298,7 @@ export default function NfcLinkCreator({
                         </code>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => handleCopy(nfcUrl, `nfc-${cap.id}`)}
@@ -1314,6 +1364,31 @@ export default function NfcLinkCreator({
                             <>
                               <MapPin className="w-3 h-3" />
                               <span>Link dueño</span>
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(buildPortalUrl(cap.id), `portal-${cap.id}`)}
+                          title="Copiar link directo del portal de visitantes y QR para el dueño"
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 min-h-[32px] whitespace-nowrap ${
+                            copiedKey === `portal-${cap.id}`
+                              ? 'bg-emerald-600 text-white'
+                              : isDark
+                              ? 'bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40'
+                              : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300'
+                          }`}
+                        >
+                          {copiedKey === `portal-${cap.id}` ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-400" />
+                              <span>Portal copiado</span>
+                            </>
+                          ) : (
+                            <>
+                              <ShieldCheck className="w-3 h-3" />
+                              <span>Portal & QR</span>
                             </>
                           )}
                         </button>

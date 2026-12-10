@@ -24,6 +24,32 @@ export async function fetchApiJson<T>(url: string, init?: RequestInit): Promise<
   }
 }
 
+export const CATEGORIES_STORAGE_KEY = 'anida_spot_category_presets';
+
+export function loadLocalCategories(): Array<{ label: string; category: string; bestTime: string; photoTip: string }> {
+  try {
+    const raw = localStorage.getItem(CATEGORIES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  return [
+    { label: 'Mirador', category: 'Mirador secreto', bestTime: 'Atardecer (18:30 – 20:15)', photoTip: 'Aprovecha tomas horizontales con el horizonte despejado al ocaso.' },
+    { label: 'Playa / Caleta', category: 'Caleta tradicional', bestTime: 'Mañana o atardecer', photoTip: 'Captura la espuma del mar contrastando con rocas o botes.' },
+    { label: 'Bosque / Sendero', category: 'Bosque y senderos', bestTime: 'Media tarde (16:00 – 18:00)', photoTip: 'Encuadra en vertical siguiendo la fuga natural de los árboles.' },
+    { label: 'Patrimonio', category: 'Patrimonio histórico', bestTime: 'Luz suave de media mañana', photoTip: 'Destaca detalles arquitectónicos, madera, tejas o adobe.' },
+    { label: 'Humedal', category: 'Avifauna y espejos de agua', bestTime: 'Amanecer (07:30 – 09:30)', photoTip: 'Busca reflejos en el agua quieta a primera hora del día.' },
+    { label: 'Artesanía', category: 'Tradición y artesanía', bestTime: 'Todo el día', photoTip: 'Primer plano a texturas, piezas y taller local.' },
+  ];
+}
+
+export function saveLocalCategories(cats: Array<{ label: string; category: string; bestTime: string; photoTip: string }>): void {
+  try {
+    localStorage.setItem(CATEGORIES_STORAGE_KEY, JSON.stringify(cats));
+  } catch {}
+}
+
 export function loadLocalSpots(): HiddenSpot[] {
   try {
     const raw = localStorage.getItem(SPOTS_STORAGE_KEY);

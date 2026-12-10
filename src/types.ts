@@ -17,6 +17,12 @@ export interface HiddenSpot {
   imageUrl: string;
   tiktokUrl?: string;
   gps: { lat: number; lng: number };
+  hasMiniSite?: boolean;
+  ownerName?: string;
+  ownerPhone?: string;
+  ownerEmail?: string;
+  ownerWebsite?: string;
+  checkinsCount?: number;
 }
 
 export type AnalyticsEventType =
@@ -173,6 +179,10 @@ export interface MagnetCapsule {
   locationName: string;
   coverImage: string;
   spotifyUrl?: string;
+  ownerName?: string;
+  ownerPhone?: string;
+  ownerEmail?: string;
+  ownerWebsite?: string;
   isLocked?: boolean;
   pin: string;
   maxSlots: number;

@@ -17,8 +17,13 @@ import {
   Check,
   Copy,
   Layers,
+  QrCode,
+  Users,
+  Smartphone,
+  Sparkles,
 } from 'lucide-react';
 import { MagnetCapsule, HiddenSpot } from '../types';
+import OwnerVisitorPortal from './OwnerVisitorPortal';
 
 interface SiteSupportViewerProps {
   capsules: MagnetCapsule[];
@@ -26,6 +31,7 @@ interface SiteSupportViewerProps {
   theme?: 'dark' | 'light';
   onOpenCapsule: (id: string) => void;
   onDeleteCapsule: (id: string) => void;
+  onUpdateCapsule?: (cap: MagnetCapsule) => void;
 }
 
 export default function SiteSupportViewer({
@@ -34,10 +40,14 @@ export default function SiteSupportViewer({
   theme = 'dark',
   onOpenCapsule,
   onDeleteCapsule,
+  onUpdateCapsule,
 }: SiteSupportViewerProps) {
   const isDark = theme === 'dark';
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedInspectCapsule, setSelectedInspectCapsule] = useState<MagnetCapsule | null>(
+    null
+  );
+  const [selectedPortalCapsule, setSelectedPortalCapsule] = useState<MagnetCapsule | null>(
     null
   );
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -61,6 +71,16 @@ export default function SiteSupportViewer({
     }
   };
 
+  const handleCopyPortalLink = async (cap: MagnetCapsule) => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://anida.cl';
+    const portalUrl = `${origin}/?lugar=${encodeURIComponent(cap.id)}&portal=1`;
+    try {
+      await navigator.clipboard.writeText(portalUrl);
+      setCopiedId(`portal-${cap.id}`);
+      setTimeout(() => setCopiedId(''), 2000);
+    } catch {}
+  };
+
   const cardCls = isDark
     ? 'bg-neutral-950/70 border border-neutral-800 rounded-xl'
     : 'bg-white border border-stone-200 rounded-2xl';
@@ -77,11 +97,11 @@ export default function SiteSupportViewer({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className={`text-sm font-bold flex items-center gap-2 ${textMain}`}>
-              <Terminal className="w-4 h-4 text-teal-400" />
-              <span>Visualizador y Gestor de Sitios (Soporte Técnico)</span>
+              <Eye className="w-4 h-4 text-amber-500" />
+              <span>Visualizador de Mini Sitios y Portal de Administradores</span>
             </h2>
             <p className={`text-[11px] mt-0.5 ${textMuted}`}>
-              Diagnóstico en tiempo real, inspección JSON y eliminación rápida de sitios de prueba durante la fase de testing.
+              Revisa el estado de cada mini sitio, genera el QR de visitas físicas para los negocios y accede a sus métricas en vivo.
             </p>
           </div>
 
@@ -122,6 +142,7 @@ export default function SiteSupportViewer({
           const photoCount = cap.memories.filter((m) => m.type === 'image').length;
           const videoCount = cap.memories.filter((m) => m.type === 'video').length;
           const isConfirming = confirmDeleteId === cap.id;
+          const hasOwner = Boolean(cap.ownerName || cap.ownerPhone || cap.ownerEmail || cap.ownerWebsite);
 
           return (
             <div key={cap.id} className={`${cardCls} p-3.5 flex flex-col justify-between space-y-3`}>
@@ -169,6 +190,22 @@ export default function SiteSupportViewer({
                   </div>
                 </div>
 
+                {/* Owner Info Tag */}
+                {hasOwner ? (
+                  <div className="p-2 rounded-lg bg-amber-950/30 border border-amber-800/40 text-[11px] text-amber-200 flex items-center justify-between">
+                    <span className="truncate">
+                      <strong>Admin:</strong> {cap.ownerName || 'Configurado'}
+                    </span>
+                    {cap.ownerPhone && (
+                      <span className="font-mono text-[10px] opacity-90">{cap.ownerPhone}</span>
+                    )}
+                  </div>
+                ) : (
+                  <div className="p-2 rounded-lg bg-neutral-900 border border-neutral-800 text-[10px] text-neutral-400">
+                    Sin administrador asignado todavía
+                  </div>
+                )}
+
                 <div className="space-y-1 text-[11px]">
                   <div className="flex items-center justify-between">
                     <span className={textMuted}>Coordenadas GPS:</span>
@@ -187,27 +224,46 @@ export default function SiteSupportViewer({
 
               {/* Action Toolbar */}
               <div className="space-y-2 pt-2 border-t border-neutral-800/60">
-                <div className="flex items-center gap-1.5">
+                <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
                     onClick={() => onOpenCapsule(cap.id)}
-                    className="flex-1 py-1.5 px-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs inline-flex items-center justify-center gap-1"
+                    className="py-1.5 px-2 rounded-lg bg-stone-800 hover:bg-stone-700 text-white font-semibold text-xs inline-flex items-center justify-center gap-1"
+                    title="Ver mini sitio como visitante"
                   >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>Ver álbum</span>
+                    <Eye className="w-3.5 h-3.5 text-stone-300" />
+                    <span>Álbum</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSelectedInspectCapsule(cap)}
-                    className={`py-1.5 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 ${
+                    onClick={() => setSelectedPortalCapsule(cap)}
+                    className="py-1.5 px-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs inline-flex items-center justify-center gap-1"
+                    title="Abrir portal de administración y generador QR"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>Portal & QR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyPortalLink(cap)}
+                    className={`py-1.5 px-2 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1 ${
                       isDark
                         ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200'
                         : 'bg-stone-100 hover:bg-stone-200 text-stone-800'
                     }`}
-                    title="Inspeccionar JSON de respaldo"
+                    title="Copiar link directo del portal para el dueño"
                   >
-                    <Database className="w-3.5 h-3.5 text-teal-400" />
-                    <span>JSON</span>
+                    {copiedId === `portal-${cap.id}` ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>¡Link!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Link Dueño</span>
+                      </>
+                    )}
                   </button>
                 </div>
 
@@ -258,6 +314,19 @@ export default function SiteSupportViewer({
           );
         })}
       </div>
+
+      {/* Owner Visitor Portal & QR Generator Modal */}
+      {selectedPortalCapsule && (
+        <OwnerVisitorPortal
+          capsule={selectedPortalCapsule}
+          hiddenSpots={hiddenSpots}
+          onUpdateCapsule={(updated) => {
+            if (onUpdateCapsule) onUpdateCapsule(updated);
+            setSelectedPortalCapsule(updated);
+          }}
+          onClose={() => setSelectedPortalCapsule(null)}
+        />
+      )}
 
       {/* JSON Inspection Modal */}
       {selectedInspectCapsule && (

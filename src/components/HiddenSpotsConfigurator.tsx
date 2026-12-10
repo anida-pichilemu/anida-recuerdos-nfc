@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Camera,
   Check,
@@ -8,6 +8,7 @@ import {
   Edit3,
   Eye,
   Film,
+  Globe,
   Image as ImageIcon,
   Link2,
   MapPin,
@@ -20,10 +21,13 @@ import {
 import { HiddenSpot, MagnetCapsule } from '../types';
 import { CoverPresetOption } from './NfcLinkCreator';
 import { SpotLocationPickerMap } from './SpotLocationPickerMap';
+import SpotMiniSiteModal from './SpotMiniSiteModal';
 import {
   browserReverseGeocodeSpot,
   deleteLocalSpot,
   fetchApiJson,
+  loadLocalCategories,
+  saveLocalCategories,
   upsertLocalSpot,
 } from '../utils/apiFallback';
 
@@ -38,45 +42,6 @@ interface HiddenSpotsConfiguratorProps {
   onOptimizeImage: (file: File, cb: (dataUrl: string) => void) => void;
 }
 
-const CATEGORY_PRESETS = [
-  {
-    label: 'Mirador',
-    category: 'Mirador secreto',
-    bestTime: 'Atardecer (18:30 – 20:15)',
-    photoTip: 'Aprovecha tomas horizontales con el horizonte despejado al ocaso.',
-  },
-  {
-    label: 'Playa / Caleta',
-    category: 'Caleta tradicional',
-    bestTime: 'Mañana o atardecer',
-    photoTip: 'Captura la espuma del mar contrastando con rocas o botes.',
-  },
-  {
-    label: 'Bosque / Sendero',
-    category: 'Bosque y senderos',
-    bestTime: 'Media tarde (16:00 – 18:00)',
-    photoTip: 'Encuadra en vertical siguiendo la fuga natural de los árboles.',
-  },
-  {
-    label: 'Patrimonio',
-    category: 'Patrimonio histórico',
-    bestTime: 'Luz suave de media mañana',
-    photoTip: 'Destaca detalles arquitectónicos, madera, tejas o adobe.',
-  },
-  {
-    label: 'Humedal',
-    category: 'Avifauna y espejos de agua',
-    bestTime: 'Amanecer (07:30 – 09:30)',
-    photoTip: 'Busca reflejos en el agua quieta a primera hora del día.',
-  },
-  {
-    label: 'Artesanía',
-    category: 'Tradición y artesanía',
-    bestTime: 'Todo el día',
-    photoTip: 'Primer plano a texturas, piezas y taller local.',
-  },
-];
-
 export default function HiddenSpotsConfigurator({
   capsules,
   hiddenSpots,
@@ -87,6 +52,79 @@ export default function HiddenSpotsConfigurator({
   onSpotDeleted,
   onOptimizeImage,
 }: HiddenSpotsConfiguratorProps) {
+  const [categoryPresets, setCategoryPresets] = useState<Array<{
+    label: string;
+    category: string;
+    bestTime: string;
+    photoTip: string;
+  }>>(() => loadLocalCategories());
+
+  useEffect(() => {
+    fetchApiJson<Array<{ label: string; category: string; bestTime: string; photoTip: string }>>('/api/spot-categories')
+      .then((data) => {
+        if (Array.isArray(data) && data.length > 0) {
+          setCategoryPresets(data);
+          saveLocalCategories(data);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const [showAddCatModal, setShowAddCatModal] = useState<boolean>(false);
+  const [newCatLabel, setNewCatLabel] = useState<string>('');
+  const [newCatCategory, setNewCatCategory] = useState<string>('');
+  const [newCatBestTime, setNewCatBestTime] = useState<string>('Atardecer');
+  const [newCatPhotoTip, setNewCatPhotoTip] = useState<string>('');
+
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCatLabel.trim() || !newCatCategory.trim()) return;
+    const newCatObj = {
+      label: newCatLabel.trim(),
+      category: newCatCategory.trim(),
+      bestTime: newCatBestTime.trim() || 'Atardecer',
+      photoTip: newCatPhotoTip.trim() || 'Toma panorámica del entorno.',
+    };
+
+    const next = [...categoryPresets, newCatObj];
+    setCategoryPresets(next);
+    saveLocalCategories(next);
+
+    try {
+      const apiRes = await fetchApiJson<{ categories?: typeof next }>('/api/spot-categories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newCatObj),
+      });
+      if (apiRes?.categories && Array.isArray(apiRes.categories)) {
+        setCategoryPresets(apiRes.categories);
+        saveLocalCategories(apiRes.categories);
+      }
+    } catch {}
+
+    setNewCatLabel('');
+    setNewCatCategory('');
+    setNewCatPhotoTip('');
+    setShowAddCatModal(false);
+  };
+
+  const handleDeleteCategory = async (catName: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const next = categoryPresets.filter((p) => p.category !== catName);
+    setCategoryPresets(next);
+    saveLocalCategories(next);
+
+    try {
+      const apiRes = await fetchApiJson<{ categories?: typeof next }>(
+        `/api/spot-categories/${encodeURIComponent(catName)}`,
+        { method: 'DELETE' }
+      );
+      if (apiRes?.categories && Array.isArray(apiRes.categories)) {
+        setCategoryPresets(apiRes.categories);
+        saveLocalCategories(apiRes.categories);
+      }
+    } catch {}
+  };
   const activeCapsule =
     capsules.find((c) => c.id === selectedCapsuleId) || capsules[0] || null;
   const centerLat = activeCapsule?.infographic?.latitude || -34.39;
@@ -108,6 +146,8 @@ export default function HiddenSpotsConfigurator({
     activeCapsule?.coverImage || coverPresets[0]?.url || ''
   );
   const [spotTiktokUrl, setSpotTiktokUrl] = useState<string>('');
+  const [spotHasMiniSite, setSpotHasMiniSite] = useState<boolean>(false);
+  const [viewingMiniSiteSpot, setViewingMiniSiteSpot] = useState<HiddenSpot | null>(null);
 
   const [isDetecting, setIsDetecting] = useState<boolean>(false);
   const [detectedBanner, setDetectedBanner] = useState<string>('');
@@ -153,6 +193,7 @@ export default function HiddenSpotsConfigurator({
     setSpotLng(String(centerLng.toFixed(5)));
     setSpotImageUrl(activeCapsule?.coverImage || coverPresets[0]?.url || '');
     setSpotTiktokUrl('');
+    setSpotHasMiniSite(false);
     setDetectedBanner('');
     setStatusMessage('');
     setImageFeedback(null);
@@ -364,6 +405,7 @@ export default function HiddenSpotsConfigurator({
     setSpotLng(String(sp.gps.lng.toFixed(6)));
     setSpotImageUrl(sp.imageUrl);
     setSpotTiktokUrl(sp.tiktokUrl || '');
+    setSpotHasMiniSite(Boolean(sp.hasMiniSite));
     setImagePreviewError(false);
     setImageFeedback(null);
     setDetectedBanner(`Editando "${sp.name}". Arrastra el pin en el mapa para reubicarlo.`);
@@ -384,12 +426,12 @@ export default function HiddenSpotsConfigurator({
     setDetectedBanner(`Ubicación y foto importadas desde "${mem.location}".`);
   };
 
-  const handleApplyCategoryPreset = (preset: (typeof CATEGORY_PRESETS)[number]) => {
+  const handleApplyCategoryPreset = (preset: (typeof categoryPresets)[number]) => {
     setSpotCategory(preset.category);
-    if (!spotBestTime.trim() || CATEGORY_PRESETS.some((p) => p.bestTime === spotBestTime) || spotBestTime === 'Atardecer') {
+    if (!spotBestTime.trim() || categoryPresets.some((p: { bestTime: string }) => p.bestTime === spotBestTime) || spotBestTime === 'Atardecer') {
       setSpotBestTime(preset.bestTime);
     }
-    if (!spotPhotoTip.trim() || CATEGORY_PRESETS.some((p) => p.photoTip === spotPhotoTip)) {
+    if (!spotPhotoTip.trim() || categoryPresets.some((p: { photoTip: string }) => p.photoTip === spotPhotoTip)) {
       setSpotPhotoTip(preset.photoTip);
     }
   };
@@ -416,6 +458,7 @@ export default function HiddenSpotsConfigurator({
       bestTime: spotBestTime.trim(),
       imageUrl: spotImageUrl || activeCapsule?.coverImage || coverPresets[0]?.url || '',
       tiktokUrl: spotTiktokUrl.trim() || undefined,
+      hasMiniSite: spotHasMiniSite,
       gps: {
         lat: Number.isFinite(parsedLat) ? parsedLat : centerLat,
         lng: Number.isFinite(parsedLng) ? parsedLng : centerLng,
@@ -704,26 +747,98 @@ export default function HiddenSpotsConfigurator({
             )}
 
             {/* 1-Click Category Presets */}
-            <div className="space-y-1">
-              <span className="block text-[11px] font-semibold text-neutral-300">
-                Tipo rápido de rincón
-              </span>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="block text-[11px] font-semibold text-neutral-300">
+                  Tipo rápido de rincón
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAddCatModal((v) => !v)}
+                  className="text-[10px] text-teal-400 hover:text-teal-300 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{showAddCatModal ? 'Cancelar' : 'Agregar tipo'}</span>
+                </button>
+              </div>
+
+              {showAddCatModal && (
+                <form
+                  onSubmit={handleAddCategory}
+                  className="bg-neutral-900 border border-neutral-700 rounded-lg p-2.5 space-y-2 mt-1"
+                >
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={newCatLabel}
+                      onChange={(e) => setNewCatLabel(e.target.value)}
+                      placeholder="Etiqueta (Ej. Café)"
+                      className="bg-neutral-950 border border-neutral-700 rounded px-2 py-1 text-[11px] text-white"
+                      required
+                    />
+                    <input
+                      type="text"
+                      value={newCatCategory}
+                      onChange={(e) => setNewCatCategory(e.target.value)}
+                      placeholder="Categoría (Ej. Cafetería)"
+                      className="bg-neutral-950 border border-neutral-700 rounded px-2 py-1 text-[11px] text-white"
+                      required
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={newCatPhotoTip}
+                    onChange={(e) => setNewCatPhotoTip(e.target.value)}
+                    placeholder="Tip fotográfico breve"
+                    className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 text-[11px] text-white"
+                  />
+                  <button
+                    type="submit"
+                    className="w-full py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded font-bold text-[11px] cursor-pointer"
+                  >
+                    Guardar nuevo tipo de rincón
+                  </button>
+                </form>
+              )}
+
               <div className="flex flex-wrap gap-1.5">
-                {CATEGORY_PRESETS.map((preset) => {
+                {categoryPresets.map((preset) => {
                   const active = spotCategory === preset.category;
                   return (
-                    <button
+                    <div
                       key={preset.label}
-                      type="button"
-                      onClick={() => handleApplyCategoryPreset(preset)}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition whitespace-nowrap ${
+                      className={`group inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
                         active
                           ? 'bg-teal-600 text-white'
-                          : 'bg-neutral-900 border border-neutral-700 text-neutral-300 hover:text-white hover:border-neutral-500'
+                          : 'bg-neutral-900 border border-neutral-700 text-neutral-300 hover:border-neutral-500'
                       }`}
                     >
-                      {preset.label}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSpotCategory(preset.category);
+                          if (!spotBestTime.trim() || spotBestTime === 'Atardecer') {
+                            setSpotBestTime(preset.bestTime);
+                          }
+                          if (!spotPhotoTip.trim()) {
+                            setSpotPhotoTip(preset.photoTip);
+                          }
+                        }}
+                        className="text-left cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                      {categoryPresets.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => handleDeleteCategory(preset.category, e)}
+                          className="opacity-60 hover:opacity-100 hover:text-red-300 cursor-pointer"
+                          title="Eliminar este tipo de lugar"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>
@@ -811,6 +926,25 @@ export default function HiddenSpotsConfigurator({
                   className="w-full bg-neutral-900 border border-neutral-700 rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-white"
                 />
               </div>
+            </div>
+
+            {/* Checkbox for Mini-Site differentiator */}
+            <div className="bg-neutral-900 border border-neutral-700 rounded-xl p-3 space-y-1.5">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={spotHasMiniSite}
+                  onChange={(e) => setSpotHasMiniSite(e.target.checked)}
+                  className="w-4 h-4 rounded bg-neutral-950 border-neutral-700 text-teal-600 focus:ring-teal-500 accent-teal-600"
+                />
+                <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5 text-teal-400" />
+                  <span>Habilitar Mini Sitio y QR de Check-in (Diferenciador exclusivo)</span>
+                </span>
+              </label>
+              <p className="text-[11px] text-neutral-400 pl-6 leading-relaxed">
+                Solo los rincones marcados con esta opción contarán con mini sitio web propio, código QR de check-in para visitantes y panel de administración de visitas.
+              </p>
             </div>
 
             {/* Visual Photo Strip, Paste & Own Upload */}
@@ -1039,14 +1173,35 @@ export default function HiddenSpotsConfigurator({
                           />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-white truncate">
-                            {sp.name}
-                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-xs font-bold text-white truncate">
+                              {sp.name}
+                            </p>
+                            {sp.hasMiniSite && (
+                              <span className="px-1.5 py-0.5 rounded bg-teal-950 border border-teal-700 text-teal-300 text-[9px] font-bold uppercase tracking-wider inline-flex items-center gap-1">
+                                <Globe className="w-2.5 h-2.5" />
+                                <span>Mini Sitio</span>
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[11px] text-teal-300 truncate font-mono tabular-nums">
                             {sp.category} · {sp.gps.lat.toFixed(3)}, {sp.gps.lng.toFixed(3)}
                           </p>
                         </div>
                       </button>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {sp.hasMiniSite && (
+                          <button
+                            type="button"
+                            onClick={() => setViewingMiniSiteSpot(sp)}
+                            className="px-2.5 py-1 rounded-md bg-teal-950/80 hover:bg-teal-900 border border-teal-700 text-teal-200 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                            title="Administrar y visualizar mini sitio y QR de check-in"
+                          >
+                            <Globe className="w-3 h-3" />
+                            <span>Mini Sitio</span>
+                          </button>
+                        )}
 
                       {isConfirming ? (
                         <div className="flex items-center gap-1 shrink-0">
@@ -1076,6 +1231,7 @@ export default function HiddenSpotsConfigurator({
                           <span>Eliminar</span>
                         </button>
                       )}
+                      </div>
                     </div>
                   );
                 })}
@@ -1083,6 +1239,20 @@ export default function HiddenSpotsConfigurator({
             )}
           </div>
         </div>
+
+        {/* Mini Site Modal if viewing an existing spot's mini-site */}
+        {viewingMiniSiteSpot && (
+          <SpotMiniSiteModal
+            spot={viewingMiniSiteSpot}
+            capsule={activeCapsule}
+            initialMode="owner"
+            onUpdateSpot={(updated) => {
+              setViewingMiniSiteSpot(updated);
+              onSpotSaved(updated, true);
+            }}
+            onClose={() => setViewingMiniSiteSpot(null)}
+          />
+        )}
       </div>
     </div>
   );

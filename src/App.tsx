@@ -49,6 +49,7 @@ import {
   Film,
   Eye,
   Briefcase,
+  Globe,
 } from 'lucide-react';
 import {
   UserRole,
@@ -76,6 +77,8 @@ import NfcLinkCreator from './components/NfcLinkCreator';
 import HiddenSpotsConfigurator from './components/HiddenSpotsConfigurator';
 import SiteSupportViewer from './components/SiteSupportViewer';
 import AdminManualAndPitch from './components/AdminManualAndPitch';
+import OwnerVisitorPortal from './components/OwnerVisitorPortal';
+import SpotMiniSiteModal from './components/SpotMiniSiteModal';
 import { DEFAULT_CAPSULES, DEFAULT_HIDDEN_SPOTS } from './data/seedData';
 import {
   deleteLocalCapsule,
@@ -86,6 +89,7 @@ import {
   saveLocalCapsules,
   saveLocalSpots,
   upsertLocalCapsule,
+  upsertLocalSpot,
 } from './utils/apiFallback';
 
 const COVER_PRESETS = [
@@ -196,7 +200,21 @@ export default function App() {
   const [activeTagId, setActiveTagId] = useState<string>('pichilemu-042');
   const [capsule, setCapsule] = useState<MagnetCapsule | null>(null);
 
-  const [role, setRole] = useState<UserRole>('propietario');
+  const [role, setRole] = useState<UserRole>(() => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      if (
+        p.get('configurador') === '1' ||
+        p.get('owner') === '1' ||
+        p.get('portal') === '1' ||
+        p.get('admin') === '1' ||
+        p.get('modo') === 'editor'
+      ) {
+        return 'propietario';
+      }
+    }
+    return 'visitante';
+  });
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [galleryLayout, setGalleryLayout] = useState<GalleryLayout>('mosaic');
   const [storySortMode, setStorySortMode] = useState<StorySortMode>('chronological');
@@ -217,6 +235,9 @@ export default function App() {
   const [showEditPlaceModal, setShowEditPlaceModal] = useState<boolean>(false);
   const [showShareModal, setShowShareModal] = useState<boolean>(false);
   const [selectedStoryIndex, setSelectedStoryIndex] = useState<number | null>(null);
+  const [showOwnerVisitorPortal, setShowOwnerVisitorPortal] = useState<boolean>(false);
+  const [activeMiniSiteSpot, setActiveMiniSiteSpot] = useState<HiddenSpot | null>(null);
+  const [checkinWelcomeMessage, setCheckinWelcomeMessage] = useState<string>('');
 
   // Edit active user place state
   const [editPlaceName, setEditPlaceName] = useState('');
@@ -225,6 +246,10 @@ export default function App() {
   const [editSummary, setEditSummary] = useState('');
   const [editCover, setEditCover] = useState('');
   const [editSpotifyUrl, setEditSpotifyUrl] = useState('');
+  const [editOwnerName, setEditOwnerName] = useState('');
+  const [editOwnerPhone, setEditOwnerPhone] = useState('');
+  const [editOwnerEmail, setEditOwnerEmail] = useState('');
+  const [editOwnerWebsite, setEditOwnerWebsite] = useState('');
   const [showSpotifyPlayer, setShowSpotifyPlayer] = useState(false);
 
   // Upload memory modal state
@@ -319,6 +344,26 @@ export default function App() {
       setRole('propietario');
     }
 
+    const isPortalParam =
+      params.get('portal') === '1' ||
+      params.get('admin') === '1' ||
+      params.get('dueno') === '1';
+
+    if (isPortalParam) {
+      setIsConfiguratorSession(true);
+      setRole('propietario');
+      setShowOwnerVisitorPortal(true);
+    }
+
+    const isCheckinParam =
+      params.get('checkin') === '1' ||
+      params.get('visita') === 'qr';
+
+    if (isCheckinParam) {
+      setCheckinWelcomeMessage('¡Visita registrada con éxito en el lugar! Bienvenido a ANIDA Recuerdos.');
+      setTimeout(() => setCheckinWelcomeMessage(''), 7000);
+    }
+
     if (
       urlOrden &&
       ['chronological', 'geographic', 'fun', 'custom'].includes(urlOrden)
@@ -366,6 +411,14 @@ export default function App() {
         saveLocalSpots(loadedSpots);
       }
       setHiddenSpots(loadedSpots);
+
+      const urlRincon = params.get('rincon');
+      if (urlRincon && Array.isArray(loadedSpots)) {
+        const foundSpot = loadedSpots.find((s) => s.id === urlRincon);
+        if (foundSpot) {
+          setActiveMiniSiteSpot(foundSpot);
+        }
+      }
     };
 
     loadData();
@@ -403,6 +456,8 @@ export default function App() {
         if (isOwnerDirectAccess) {
           // Direct shortcut access to the configurator. Does NOT count as a physical NFC scan!
           trackAnalyticsEvent('owner_config', found.id);
+        } else if (currentParams.get('checkin') === '1' || currentParams.get('visita') === 'qr') {
+          trackAnalyticsEvent('magnet_checkin', found.id);
         } else {
           trackAnalyticsEvent('nfc_scan', found.id);
         }
@@ -603,9 +658,13 @@ export default function App() {
 
   const handleSpotSavedFromConfigurator = (savedSpot: HiddenSpot, isUpdate: boolean) => {
     setHiddenSpots((prev) => {
-      const next = isUpdate
+      const exists = prev.some((s) => s.id === savedSpot.id);
+      const next = exists || isUpdate
         ? prev.map((s) => (s.id === savedSpot.id ? savedSpot : s))
         : [...prev, savedSpot];
+      if (!exists && isUpdate) {
+        next.push(savedSpot);
+      }
       saveLocalSpots(next);
       return next;
     });
@@ -739,6 +798,10 @@ export default function App() {
     setEditSummary(capsule.infographic.summary);
     setEditCover(capsule.coverImage);
     setEditSpotifyUrl(capsule.spotifyUrl || '');
+    setEditOwnerName(capsule.ownerName || '');
+    setEditOwnerPhone(capsule.ownerPhone || '');
+    setEditOwnerEmail(capsule.ownerEmail || '');
+    setEditOwnerWebsite(capsule.ownerWebsite || '');
     setShowEditPlaceModal(true);
   };
 
@@ -751,6 +814,10 @@ export default function App() {
       title: editTitle.trim() || capsule.title,
       coverImage: editCover || capsule.coverImage,
       spotifyUrl: editSpotifyUrl.trim() || undefined,
+      ownerName: editOwnerName.trim() || undefined,
+      ownerPhone: editOwnerPhone.trim() || undefined,
+      ownerEmail: editOwnerEmail.trim() || undefined,
+      ownerWebsite: editOwnerWebsite.trim() || undefined,
       infographic: {
         ...capsule.infographic,
         fullGeography: editGeography.trim() || capsule.infographic.fullGeography,
@@ -1147,6 +1214,11 @@ export default function App() {
               theme="dark"
               onOpenCapsule={handleOpenCapsuleFromCreator}
               onDeleteCapsule={handleCapsuleDeletedFromCreator}
+              onUpdateCapsule={(updated) => {
+                setCapsule((prev) => (prev?.id === updated.id ? updated : prev));
+                setCapsules((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+                persistCapsule(updated);
+              }}
             />
           ) : (
             <AdminManualAndPitch theme="dark" />
@@ -1236,6 +1308,22 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        {checkinWelcomeMessage && (
+          <div className="bg-gradient-to-r from-amber-600 to-amber-700 text-white px-4 py-2.5 text-xs font-semibold flex items-center justify-between gap-3 shadow-md animate-fadeIn">
+            <div className="max-w-5xl mx-auto w-full flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-amber-200 shrink-0" />
+              <span>{checkinWelcomeMessage}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCheckinWelcomeMessage('')}
+              className="text-amber-100 hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
         {/* ------------------------------------------------------------------- */}
         {/* VIEW 2: DYNAMIC MIXED-ORIENTATION GALLERY HOME                      */}
@@ -1655,6 +1743,17 @@ export default function App() {
                                 <Film className="w-3 h-3 text-cyan-400" />
                                 <span>TikTok</span>
                               </a>
+                            )}
+                            {spot.hasMiniSite && (
+                              <button
+                                type="button"
+                                onClick={() => setActiveMiniSiteSpot(spot)}
+                                className="px-2.5 py-2 rounded-xl border border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-900 text-xs font-semibold transition inline-flex items-center justify-center gap-1 min-h-[38px]"
+                                title="Ver mini sitio y QR de check-in"
+                              >
+                                <Globe className="w-3.5 h-3.5 text-teal-700" />
+                                <span>Mini Sitio</span>
+                              </button>
                             )}
                             {role === 'propietario' && (
                               <>
@@ -2428,6 +2527,44 @@ export default function App() {
               </div>
             </div>
 
+            <div className="space-y-2 pt-2 border-t border-stone-200">
+              <span className="block text-xs font-bold text-stone-800">
+                Datos de contacto y web del dueño / administrador (opcional)
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={editOwnerName}
+                  onChange={(e) => setEditOwnerName(e.target.value)}
+                  placeholder="Nombre del dueño / negocio"
+                  className="w-full bg-stone-50 border border-stone-300 rounded-xl px-3.5 py-2 text-xs"
+                />
+                <input
+                  type="text"
+                  value={editOwnerPhone}
+                  onChange={(e) => setEditOwnerPhone(e.target.value)}
+                  placeholder="Teléfono / WhatsApp"
+                  className="w-full bg-stone-50 border border-stone-300 rounded-xl px-3.5 py-2 text-xs"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="email"
+                  value={editOwnerEmail}
+                  onChange={(e) => setEditOwnerEmail(e.target.value)}
+                  placeholder="Correo electrónico"
+                  className="w-full bg-stone-50 border border-stone-300 rounded-xl px-3.5 py-2 text-xs"
+                />
+                <input
+                  type="url"
+                  value={editOwnerWebsite}
+                  onChange={(e) => setEditOwnerWebsite(e.target.value)}
+                  placeholder="Página web (https://...)"
+                  className="w-full bg-stone-50 border border-stone-300 rounded-xl px-3.5 py-2 text-xs"
+                />
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-stone-700 mb-1">
                 Cambiar portada
@@ -2692,6 +2829,29 @@ export default function App() {
             <div className="p-6 space-y-4 text-sm text-stone-700 leading-relaxed">
               <p>{capsule.infographic.summary}</p>
 
+              {(capsule.ownerName || capsule.ownerPhone || capsule.ownerEmail || capsule.ownerWebsite) && (
+                <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-200/80 space-y-2">
+                  <h4 className="text-xs font-extrabold text-amber-900 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-amber-700" />
+                    <span>Administración y Contacto del Lugar / Dueños</span>
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-stone-800">
+                    {capsule.ownerName && (
+                      <p><span className="font-semibold text-stone-600">Dueño/Encargado:</span> {capsule.ownerName}</p>
+                    )}
+                    {capsule.ownerPhone && (
+                      <p><span className="font-semibold text-stone-600">Teléfono:</span> <a href={`tel:${capsule.ownerPhone}`} className="text-amber-800 underline font-mono">{capsule.ownerPhone}</a></p>
+                    )}
+                    {capsule.ownerEmail && (
+                      <p><span className="font-semibold text-stone-600">Correo:</span> <a href={`mailto:${capsule.ownerEmail}`} className="text-amber-800 underline">{capsule.ownerEmail}</a></p>
+                    )}
+                    {capsule.ownerWebsite && (
+                      <p><span className="font-semibold text-stone-600">Web:</span> <a href={capsule.ownerWebsite} target="_blank" rel="noreferrer" className="text-amber-800 underline font-mono break-all">{capsule.ownerWebsite}</a></p>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-stone-100">
                 <div>
                   <h4 className="text-xs font-bold text-stone-500 mb-1">Historia</h4>
@@ -2728,6 +2888,40 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* MODAL: OWNER VISITOR PORTAL & VISIT QR GENERATOR                      */}
+      {/* ===================================================================== */}
+      {showOwnerVisitorPortal && capsule && (
+        <OwnerVisitorPortal
+          capsule={capsule}
+          hiddenSpots={hiddenSpots}
+          onUpdateCapsule={(updated) => {
+            setCapsule(updated);
+            setCapsules((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+            persistCapsule(updated);
+          }}
+          onClose={() => setShowOwnerVisitorPortal(false)}
+        />
+      )}
+
+      {activeMiniSiteSpot && (
+        <SpotMiniSiteModal
+          spot={activeMiniSiteSpot}
+          capsule={capsules.find((c) => c.id === activeMiniSiteSpot.capsuleId) || capsule}
+          onUpdateSpot={(updated) => {
+            setHiddenSpots((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+            setActiveMiniSiteSpot(updated);
+            upsertLocalSpot(updated);
+            fetch('/api/hidden-spots', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(updated),
+            }).catch(() => {});
+          }}
+          onClose={() => setActiveMiniSiteSpot(null)}
+        />
       )}
 
       {/* ===================================================================== */}
