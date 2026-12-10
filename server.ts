@@ -3,6 +3,14 @@ import fs from 'fs';
 import path from 'path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
+import {
+  CLOUDFLARE_DEPLOY_EXPORT_MD,
+  OPERATIONS_MANUAL,
+  PITCH_TEXT_CORFO,
+  README_EXPORT_MD,
+  TECHNICAL_MANUAL,
+  USER_MANUAL,
+} from './src/data/documentationContent';
 
 const app = express();
 app.use(express.json({ limit: '10mb' }));
@@ -908,6 +916,23 @@ let dbCategories = [
 const CAPSULES_FILE = path.resolve(process.cwd(), '.anida-capsules.json');
 const SPOTS_FILE = path.resolve(process.cwd(), '.anida-spots.json');
 const CATEGORIES_FILE = path.resolve(process.cwd(), '.anida-categories.json');
+const VISITORS_FILE = path.resolve(process.cwd(), '.anida-visitors.json');
+
+interface PersistedVisitorProfile {
+  visitorId: string;
+  name: string;
+  email: string;
+  phone?: string;
+  originCity?: string;
+  visitorType: 'guia_visitante' | 'comprador_album';
+  albumCode?: string;
+  capsuleId: string;
+  visitedSpotIds: string[];
+  registeredAt: string;
+  updatedAt: string;
+}
+
+let dbVisitors: PersistedVisitorProfile[] = [];
 
 function loadPersistedRecords() {
   try {
@@ -945,6 +970,21 @@ function loadPersistedRecords() {
   } catch {
     // keep default categories
   }
+  try {
+    if (fs.existsSync(VISITORS_FILE)) {
+      const raw = fs.readFileSync(VISITORS_FILE, 'utf-8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        dbVisitors = parsed.map((v: any) => ({
+          ...v,
+          visitorType:
+            v?.visitorType === 'comprador_album' ? 'comprador_album' : 'guia_visitante',
+        }));
+      }
+    }
+  } catch {
+    // keep empty visitors list
+  }
 }
 
 function persistCapsulesState() {
@@ -958,6 +998,14 @@ function persistCapsulesState() {
 function persistSpotsState() {
   try {
     fs.writeFileSync(SPOTS_FILE, JSON.stringify(dbHiddenSpots, null, 2), 'utf-8');
+  } catch {
+    // ignore read-only fs
+  }
+}
+
+function persistVisitorsState() {
+  try {
+    fs.writeFileSync(VISITORS_FILE, JSON.stringify(dbVisitors, null, 2), 'utf-8');
   } catch {
     // ignore read-only fs
   }
@@ -1037,7 +1085,9 @@ app.post('/api/hidden-spots', (req, res) => {
     return res.status(400).json({ error: 'Nombre y sector obligatorios.' });
   }
   const id = spot.id || `spot-${Date.now()}`;
+  const existing = dbHiddenSpots[id];
   const saved = {
+    ...(existing || {}),
     ...spot,
     id,
     category: spot.category || 'Rincón oculto',
@@ -1051,10 +1101,177 @@ app.post('/api/hidden-spots', (req, res) => {
       lat: dbCapsules[spot.capsuleId]?.infographic?.latitude || -34.39,
       lng: dbCapsules[spot.capsuleId]?.infographic?.longitude || -72.01,
     },
+    checkinsCount:
+      typeof spot.checkinsCount === 'number'
+        ? spot.checkinsCount
+        : existing?.checkinsCount ?? 0,
+    recentCheckins: Array.isArray(spot.recentCheckins)
+      ? spot.recentCheckins
+      : existing?.recentCheckins ?? [],
   };
   dbHiddenSpots[id] = saved;
   persistSpotsState();
   res.json({ success: true, spot: saved });
+});
+
+app.post('/api/hidden-spots/:id/checkin', (req, res) => {
+  const { id } = req.params;
+  const existing = dbHiddenSpots[id];
+  if (!existing) {
+    return res.status(404).json({ error: 'Rincón no encontrado' });
+  }
+  const incomingVisitorId =
+    typeof req.body?.visitorId === 'string' ? req.body.visitorId.trim() : '';
+  const incomingEmail =
+    typeof req.body?.visitorEmail === 'string' ? req.body.visitorEmail.trim().toLowerCase() : '';
+
+  const matchedVisitor = dbVisitors.find(
+    (v) =>
+      (incomingEmail && v.email.toLowerCase() === incomingEmail) ||
+      (incomingVisitorId && v.visitorId === incomingVisitorId)
+  );
+
+  if (matchedVisitor) {
+    if (!matchedVisitor.visitedSpotIds.includes(id)) {
+      matchedVisitor.visitedSpotIds = [...matchedVisitor.visitedSpotIds, id];
+    }
+    matchedVisitor.updatedAt = new Date().toISOString();
+    persistVisitorsState();
+  }
+
+  const rawLabel =
+    typeof req.body?.visitorLabel === 'string' && req.body.visitorLabel.trim()
+      ? req.body.visitorLabel.trim()
+      : '';
+
+  const effectiveVisitorType: 'guia_visitante' | 'comprador_album' =
+    req.body?.visitorType === 'comprador_album' || matchedVisitor?.visitorType === 'comprador_album'
+      ? 'comprador_album'
+      : 'guia_visitante';
+
+  const visitorLabel =
+    rawLabel && rawLabel !== 'Visitante QR'
+      ? rawLabel
+      : matchedVisitor
+      ? matchedVisitor.originCity
+        ? `${matchedVisitor.name} (${matchedVisitor.originCity})`
+        : matchedVisitor.name
+      : 'Visitante QR';
+
+  const nextCount = (existing.checkinsCount || 0) + 1;
+  const entry = {
+    id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: new Date().toISOString(),
+    visitorLabel,
+    visitorType: effectiveVisitorType,
+  };
+  const nextRecent = [entry, ...(existing.recentCheckins || [])].slice(0, 30);
+  const updated = {
+    ...existing,
+    checkinsCount: nextCount,
+    recentCheckins: nextRecent,
+  };
+  dbHiddenSpots[id] = updated;
+  persistSpotsState();
+  res.json({ success: true, spot: updated, entry, visitor: matchedVisitor || null });
+});
+
+// Registered Guide / Passport Visitors API
+app.get('/api/guide-visitors', (req, res) => {
+  const capsuleId = typeof req.query.capsuleId === 'string' ? req.query.capsuleId : '';
+  const visitorType = typeof req.query.visitorType === 'string' ? req.query.visitorType : '';
+  const byCapsule = dbVisitors.filter((v) => !capsuleId || v.capsuleId === capsuleId);
+  const visitors = byCapsule
+    .filter((v) => !visitorType || v.visitorType === visitorType)
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  res.json({
+    visitors,
+    totalVisitors: visitors.length,
+    guideOnlyVisitorsCount: byCapsule.filter((v) => v.visitorType !== 'comprador_album').length,
+    albumBuyersCount: byCapsule.filter((v) => v.visitorType === 'comprador_album').length,
+  });
+});
+
+app.post('/api/guide-visitors', (req, res) => {
+  const {
+    visitorId,
+    name,
+    email,
+    phone,
+    originCity,
+    visitorType,
+    albumCode,
+    capsuleId,
+    visitedSpotIds,
+  } = req.body || {};
+  const cleanName = typeof name === 'string' ? name.trim() : '';
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
+  const cleanCity = typeof originCity === 'string' ? originCity.trim() : '';
+  const cleanType: 'guia_visitante' | 'comprador_album' =
+    visitorType === 'comprador_album' ? 'comprador_album' : 'guia_visitante';
+  const cleanAlbumCode =
+    cleanType === 'comprador_album' && typeof albumCode === 'string' ? albumCode.trim().toUpperCase() : '';
+  const cleanCapsuleId = typeof capsuleId === 'string' && capsuleId.trim() ? capsuleId.trim() : 'pichilemu-042';
+  const incomingSpots = Array.isArray(visitedSpotIds)
+    ? visitedSpotIds.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+    : [];
+
+  if (!cleanName) {
+    return res.status(400).json({ error: 'El nombre es obligatorio para registrar tu pasaporte.' });
+  }
+  if (!cleanEmail && !cleanPhone) {
+    return res.status(400).json({ error: 'Ingresa un correo electrónico o número de WhatsApp.' });
+  }
+
+  const nowIso = new Date().toISOString();
+  const cleanVisitorId =
+    typeof visitorId === 'string' && visitorId.trim()
+      ? visitorId.trim()
+      : `vis-${Date.now().toString(36)}`;
+
+  const existingIdx = dbVisitors.findIndex(
+    (v) =>
+      (cleanEmail && v.email.toLowerCase() === cleanEmail) ||
+      v.visitorId === cleanVisitorId
+  );
+
+  let savedProfile: PersistedVisitorProfile;
+  if (existingIdx >= 0) {
+    const prev = dbVisitors[existingIdx];
+    savedProfile = {
+      ...prev,
+      visitorId: prev.visitorId || cleanVisitorId,
+      name: cleanName,
+      email: cleanEmail || prev.email,
+      phone: cleanPhone || prev.phone,
+      originCity: cleanCity || prev.originCity,
+      visitorType: cleanType,
+      albumCode: cleanType === 'comprador_album' ? cleanAlbumCode || prev.albumCode : undefined,
+      capsuleId: cleanCapsuleId,
+      visitedSpotIds: Array.from(new Set([...(prev.visitedSpotIds || []), ...incomingSpots])),
+      updatedAt: nowIso,
+    };
+    dbVisitors[existingIdx] = savedProfile;
+  } else {
+    savedProfile = {
+      visitorId: cleanVisitorId,
+      name: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone || undefined,
+      originCity: cleanCity || undefined,
+      visitorType: cleanType,
+      albumCode: cleanAlbumCode || undefined,
+      capsuleId: cleanCapsuleId,
+      visitedSpotIds: Array.from(new Set(incomingSpots)),
+      registeredAt: nowIso,
+      updatedAt: nowIso,
+    };
+    dbVisitors.unshift(savedProfile);
+  }
+
+  persistVisitorsState();
+  res.json({ success: true, profile: savedProfile });
 });
 
 app.delete('/api/hidden-spots/:id', (req, res) => {
@@ -1861,6 +2078,20 @@ function buildAnalyticsSummary(filterCapsuleId?: string) {
       : null,
   ].filter(Boolean);
 
+  const filteredVisitors = dbVisitors
+    .filter((v) => !filterCapsuleId || v.capsuleId === filterCapsuleId)
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  const guideOnlyVisitorsCount = filteredVisitors.filter(
+    (v) => v.visitorType !== 'comprador_album'
+  ).length;
+  const albumBuyersCount = filteredVisitors.filter(
+    (v) => v.visitorType === 'comprador_album'
+  ).length;
+  const totalGuideCheckins = filteredVisitors.reduce(
+    (sum, v) => sum + (v.visitedSpotIds?.length || 0),
+    0
+  );
+
   return {
     generatedAt: new Date().toISOString(),
     totals: {
@@ -1873,11 +2104,16 @@ function buildAnalyticsSummary(filterCapsuleId?: string) {
       totalSpotViews,
       topOriginCity: topOrigin?.city || 'Santiago (RM)',
       topSector: topSector?.sectorName || 'Pichilemu',
+      registeredVisitorsCount: filteredVisitors.length,
+      guideOnlyVisitorsCount,
+      albumBuyersCount,
+      totalGuideCheckins,
     },
     sectors: sectorRows,
     origins,
     popularSpots,
     magnets,
+    registeredVisitors: filteredVisitors,
     dailyTrend: dbAnalytics.dailyTrend,
     insights,
   };
@@ -2100,6 +2336,21 @@ app.get('/api/analytics/export.csv', (req, res) => {
         esc(o.topSector),
       ].join(',')
     ),
+    '',
+    'VisitanteRegistrado,TipoUsuario,CodigoAlbum,Correo,Telefono,CiudadOrigen,Sector,RinconesVisitados,UltimoRegistro',
+    ...(summary.registeredVisitors || []).map((v) =>
+      [
+        esc(v.name),
+        esc(v.visitorType === 'comprador_album' ? 'Comprador Album' : 'Visitante Guia'),
+        esc(v.albumCode || ''),
+        esc(v.email),
+        esc(v.phone || ''),
+        esc(v.originCity || ''),
+        esc(v.capsuleId),
+        v.visitedSpotIds?.length || 0,
+        esc(v.updatedAt),
+      ].join(',')
+    ),
   ];
 
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -2190,7 +2441,7 @@ app.get('/api/export-source-zip', async (_req, res) => {
   try {
     const zip = new JSZip();
     const excludeDirs = ['node_modules', '.git', 'dist', '.aistudio'];
-    const excludeFiles = ['.DS_Store', 'server.js'];
+    const excludeFiles = ['.DS_Store', 'server.js', '.env', '.env.local', '.env.production'];
 
     const addRecursive = (dirPath: string, zipFolder: JSZip) => {
       const entries = fs.readdirSync(dirPath, { withFileTypes: true });
@@ -2213,10 +2464,16 @@ app.get('/api/export-source-zip', async (_req, res) => {
 
     addRecursive(process.cwd(), zip);
 
-    zip.file(
-      'CLOUDFLARE_DEPLOY.md',
-      `# ANIDA Recuerdos · Cloudflare Pages Migration Guide\n\n1. Sube este código a tu repositorio en GitHub.\n2. Conecta tu repositorio en Cloudflare Pages.\n3. Build command: \`npm run build\`\n4. Output directory: \`dist\`\n`
-    );
+    const docsFolder = zip.folder('docs');
+    if (docsFolder) {
+      docsFolder.file('ANIDA_PITCH_CORFO_MUNICIPIOS.md', PITCH_TEXT_CORFO);
+      docsFolder.file('ANIDA_MANUAL_DE_USO.md', USER_MANUAL);
+      docsFolder.file('ANIDA_MANUAL_TECNICO_FRONT_BACK.md', TECHNICAL_MANUAL);
+      docsFolder.file('ANIDA_GUIA_OPERACIONAL.md', OPERATIONS_MANUAL);
+    }
+
+    zip.file('README.md', README_EXPORT_MD);
+    zip.file('CLOUDFLARE_DEPLOY.md', CLOUDFLARE_DEPLOY_EXPORT_MD);
 
     const zipContent = await zip.generateAsync({ type: 'nodebuffer' });
     res.setHeader('Content-Type', 'application/zip');
