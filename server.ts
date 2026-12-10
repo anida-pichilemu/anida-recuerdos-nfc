@@ -2441,17 +2441,36 @@ app.post('/api/enrich-capsule-ai/:id', async (req, res) => {
 
 import JSZip from 'jszip';
 
-app.get('/api/export-source-zip', async (_req, res) => {
+app.get(['/api/export-source-zip', '/anida-recuerdos-source.zip'], async (_req, res) => {
+  const zipPath = path.join(process.cwd(), 'public', 'anida-recuerdos-source.zip');
+  if (fs.existsSync(zipPath)) {
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="anida-recuerdos-source.zip"');
+    return res.sendFile(zipPath);
+  }
+
   try {
     const zip = new JSZip();
-    const excludeDirs = ['node_modules', '.git', 'dist', '.aistudio'];
-    const excludeFiles = ['.DS_Store', 'server.js', '.env', '.env.local', '.env.production'];
+    const excludeDirs = ['node_modules', '.git', 'dist', '.aistudio', '.cache'];
+    const excludeFiles = [
+      '.DS_Store',
+      'server.js',
+      '.env',
+      '.env.local',
+      '.env.production',
+      'bun.lock',
+      'anida-recuerdos-source.zip',
+      'anida-source.tar.gz',
+    ];
 
     const addRecursive = (dirPath: string, zipFolder: JSZip) => {
       const entries = fs.readdirSync(dirPath, { withFileTypes: true });
       for (const entry of entries) {
         if (excludeDirs.includes(entry.name)) continue;
         if (excludeFiles.includes(entry.name)) continue;
+        // Skip ephemeral conversation screenshots in public/assets/aistudio/image_*.png
+        if (entry.name.startsWith('image_') && entry.name.endsWith('.png')) continue;
+        if (entry.name.endsWith('.tar.gz') || entry.name.endsWith('.zip')) continue;
 
         const fullPath = path.join(dirPath, entry.name);
         if (entry.isDirectory()) {
@@ -2479,8 +2498,14 @@ app.get('/api/export-source-zip', async (_req, res) => {
     zip.file('README.md', README_EXPORT_MD);
     zip.file('CLOUDFLARE_DEPLOY.md', CLOUDFLARE_DEPLOY_EXPORT_MD);
 
-    const zipContent = await zip.generateAsync({ type: 'nodebuffer' });
+    const zipContent = await zip.generateAsync({
+      type: 'nodebuffer',
+      compression: 'DEFLATE',
+      compressionOptions: { level: 6 },
+    });
+    fs.writeFileSync(zipPath, zipContent);
     res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Length', String(zipContent.length));
     res.setHeader('Content-Disposition', 'attachment; filename="anida-recuerdos-source.zip"');
     res.send(zipContent);
   } catch (err: any) {
