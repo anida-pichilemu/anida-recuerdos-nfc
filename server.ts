@@ -866,8 +866,48 @@ const dbHiddenSpots: Record<string, any> = {
   },
 };
 
+let dbCategories = [
+  {
+    label: 'Mirador',
+    category: 'Mirador secreto',
+    bestTime: 'Atardecer (18:30 – 20:15)',
+    photoTip: 'Aprovecha tomas horizontales con el horizonte despejado al ocaso.',
+  },
+  {
+    label: 'Playa / Caleta',
+    category: 'Caleta tradicional',
+    bestTime: 'Mañana o atardecer',
+    photoTip: 'Captura la espuma del mar contrastando con rocas o botes.',
+  },
+  {
+    label: 'Bosque / Sendero',
+    category: 'Bosque y senderos',
+    bestTime: 'Media tarde (16:00 – 18:00)',
+    photoTip: 'Encuadra en vertical siguiendo la fuga natural de los árboles.',
+  },
+  {
+    label: 'Patrimonio',
+    category: 'Patrimonio histórico',
+    bestTime: 'Luz suave de media mañana',
+    photoTip: 'Destaca detalles arquitectónicos, madera, tejas o adobe.',
+  },
+  {
+    label: 'Humedal',
+    category: 'Avifauna y espejos de agua',
+    bestTime: 'Amanecer (07:30 – 09:30)',
+    photoTip: 'Busca reflejos en el agua quieta a primera hora del día.',
+  },
+  {
+    label: 'Artesanía',
+    category: 'Tradición y artesanía',
+    bestTime: 'Todo el día',
+    photoTip: 'Primer plano a texturas, piezas y taller local.',
+  },
+];
+
 const CAPSULES_FILE = path.resolve(process.cwd(), '.anida-capsules.json');
 const SPOTS_FILE = path.resolve(process.cwd(), '.anida-spots.json');
+const CATEGORIES_FILE = path.resolve(process.cwd(), '.anida-categories.json');
 
 function loadPersistedRecords() {
   try {
@@ -893,6 +933,17 @@ function loadPersistedRecords() {
     }
   } catch {
     // keep default seed spots
+  }
+  try {
+    if (fs.existsSync(CATEGORIES_FILE)) {
+      const raw = fs.readFileSync(CATEGORIES_FILE, 'utf-8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        dbCategories = parsed;
+      }
+    }
+  } catch {
+    // keep default categories
   }
 }
 
@@ -937,6 +988,37 @@ app.delete('/api/capsules/:id', (req, res) => {
     return res.json({ success: true });
   }
   res.status(404).json({ error: 'Capsule not found' });
+});
+
+// Spot Categories API
+app.get('/api/spot-categories', (_req, res) => {
+  res.json(dbCategories);
+});
+
+app.post('/api/spot-categories', (req, res) => {
+  const cat = req.body;
+  if (!cat || !cat.category || !cat.label) {
+    return res.status(400).json({ error: 'Missing category or label' });
+  }
+  const existsIdx = dbCategories.findIndex((c) => c.category === cat.category);
+  if (existsIdx >= 0) {
+    dbCategories[existsIdx] = cat;
+  } else {
+    dbCategories.push(cat);
+  }
+  try {
+    fs.writeFileSync(CATEGORIES_FILE, JSON.stringify(dbCategories, null, 2), 'utf-8');
+  } catch {}
+  res.json({ success: true, categories: dbCategories });
+});
+
+app.delete('/api/spot-categories/:category', (req, res) => {
+  const catName = decodeURIComponent(req.params.category);
+  dbCategories = dbCategories.filter((c) => c.category !== catName);
+  try {
+    fs.writeFileSync(CATEGORIES_FILE, JSON.stringify(dbCategories, null, 2), 'utf-8');
+  } catch {}
+  res.json({ success: true, categories: dbCategories });
 });
 
 // Hidden Spots Guide API (Backend Configurator -> Frontend Mini Guide)
