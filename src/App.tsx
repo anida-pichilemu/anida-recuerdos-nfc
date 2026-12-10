@@ -1135,7 +1135,7 @@ export default function App() {
   const accentText = isEvento ? 'text-indigo-700' : 'text-[#7a5839]';
 
   return (
-    <div className="min-h-screen bg-[#0a0a0b] text-stone-900 flex flex-col items-center p-0 sm:p-4 md:p-6 selection:bg-[#7a5839] selection:text-white">
+    <div className="min-h-screen bg-[#7a5839] text-stone-900 flex flex-col items-center p-0 sm:p-4 md:p-6 selection:bg-[#4a3421] selection:text-white">
       {/* ===================================================================== */}
       {/* HIDDEN BACKEND PANEL: ROLES & CURATED HIDDEN SPOTS CONFIGURATOR       */}
       {/* ===================================================================== */}
@@ -1295,7 +1295,7 @@ export default function App() {
       {/* ===================================================================== */}
       {/* MAIN APPLICATION CANVAS (Full desktop presence, crisp editorial frame)*/}
       {/* ===================================================================== */}
-      <div className="w-full max-w-6xl min-h-screen sm:min-h-[840px] sm:rounded-3xl bg-[#faf9f6] text-stone-900 shadow-2xl border border-neutral-800/40 flex flex-col overflow-hidden">
+      <div className="w-full max-w-6xl min-h-screen sm:min-h-[840px] sm:rounded-3xl bg-[#faf9f6] text-stone-900 shadow-2xl border border-[#5a3e26]/30 flex flex-col overflow-hidden">
         {/* TOP BAR CONTRACT: 3 clean zones (Brand — Nav Links — 1 Primary CTA) */}
         <header className="w-full bg-white border-b border-stone-200 px-4 md:px-8 h-16 flex items-center justify-between gap-4 md:gap-8 shrink-0">
           <button
