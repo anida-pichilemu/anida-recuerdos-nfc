@@ -545,24 +545,19 @@ export default function NfcLinkCreator({
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadSourceZip = async () => {
+  const handleDownloadSourceZip = () => {
     setIsDownloadingZip(true);
-    try {
-      const res = await fetch('/api/export-source-zip');
-      if (res.ok) {
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'anida-recuerdos-source.zip';
-        a.click();
-        URL.revokeObjectURL(url);
-      }
-    } catch {
-      // ignore
-    } finally {
+    const a = document.createElement('a');
+    a.href = '/api/export-source-zip';
+    a.setAttribute('download', 'anida-recuerdos-source.zip');
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setNfcWriteStatus('¡Descarga de anida-recuerdos-source.zip iniciada!');
+    setTimeout(() => {
       setIsDownloadingZip(false);
-    }
+      setNfcWriteStatus('');
+    }, 3000);
   };
 
   const filteredCapsules = useMemo(() => {
@@ -621,19 +616,30 @@ export default function NfcLinkCreator({
             <Download className="w-3.5 h-3.5" />
             <span>Exportar links CSV</span>
           </button>
-          <button
-            type="button"
-            onClick={handleDownloadSourceZip}
-            disabled={isDownloadingZip}
-            className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1.5 min-h-[38px] whitespace-nowrap shrink-0 disabled:opacity-50"
-          >
-            {isDownloadingZip ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Download className="w-3.5 h-3.5" />
-            )}
-            <span>{isDownloadingZip ? 'Comprimiendo...' : 'Descargar ZIP Fuente'}</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadSourceZip}
+              disabled={isDownloadingZip}
+              className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1.5 min-h-[38px] whitespace-nowrap shrink-0 disabled:opacity-50"
+            >
+              {isDownloadingZip ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              <span>{isDownloadingZip ? 'Comprimiendo...' : 'Descargar ZIP Fuente'}</span>
+            </button>
+            <a
+              href="/api/export-source-zip"
+              download="anida-recuerdos-source.zip"
+              className="px-3 py-2 rounded-lg bg-teal-700 hover:bg-teal-600 text-white font-semibold inline-flex items-center gap-1.5 min-h-[38px] whitespace-nowrap shrink-0"
+              title="Descarga directa mediante enlace URL"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Descarga directa (URL)</span>
+            </a>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-end pt-1">

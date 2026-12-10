@@ -50,6 +50,7 @@ function resolveD1Database(env: Env): { db: D1Database | null; bindingName: stri
   }
   if (env && typeof env === 'object') {
     for (const [key, val] of Object.entries(env)) {
+      if (key.toUpperCase() === 'ASSETS') continue;
       if (isD1Database(val)) {
         return { db: val, bindingName: key };
       }

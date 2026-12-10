@@ -413,15 +413,7 @@ export default function App() {
       let loadedSpots: HiddenSpot[] | null = null;
 
       const hasCloudDb = health.ok && health.dbBound;
-      const alreadyMigrated = (() => {
-        try {
-          return Boolean(localStorage.getItem(CLOUD_MIGRATED_KEY));
-        } catch {
-          return true;
-        }
-      })();
-
-      if (hasCloudDb && Array.isArray(apiCaps) && Array.isArray(apiSpots) && !alreadyMigrated) {
+      if (hasCloudDb && Array.isArray(apiCaps) && Array.isArray(apiSpots)) {
         const synced = await syncLocalDataToCloud(apiCaps, apiSpots);
         loadedCapsules = synced.capsules.length > 0 ? synced.capsules : apiCaps;
         loadedSpots = synced.spots;
