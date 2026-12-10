@@ -152,6 +152,11 @@ export default function HiddenSpotsConfigurator({
   );
   const [spotTiktokUrl, setSpotTiktokUrl] = useState<string>('');
   const [spotHasMiniSite, setSpotHasMiniSite] = useState<boolean>(false);
+  const [spotOwnerName, setSpotOwnerName] = useState<string>('');
+  const [spotOwnerPhone, setSpotOwnerPhone] = useState<string>('');
+  const [spotOwnerEmail, setSpotOwnerEmail] = useState<string>('');
+  const [spotOwnerWebsite, setSpotOwnerWebsite] = useState<string>('');
+  const [spotCheckinReward, setSpotCheckinReward] = useState<string>('');
   const [viewingMiniSiteSpot, setViewingMiniSiteSpot] = useState<HiddenSpot | null>(null);
   const [copiedGuideLink, setCopiedGuideLink] = useState<boolean>(false);
 
@@ -187,6 +192,12 @@ export default function HiddenSpotsConfigurator({
     setSpotLng(String((nextCap?.infographic?.longitude || -72.01).toFixed(5)));
     setSpotImageUrl(nextCap?.coverImage || '');
     setSpotTiktokUrl('');
+    setSpotHasMiniSite(false);
+    setSpotOwnerName('');
+    setSpotOwnerPhone('');
+    setSpotOwnerEmail('');
+    setSpotOwnerWebsite('');
+    setSpotCheckinReward('');
   };
 
   const resetDraft = () => {
@@ -201,6 +212,11 @@ export default function HiddenSpotsConfigurator({
     setSpotImageUrl(activeCapsule?.coverImage || coverPresets[0]?.url || '');
     setSpotTiktokUrl('');
     setSpotHasMiniSite(false);
+    setSpotOwnerName('');
+    setSpotOwnerPhone('');
+    setSpotOwnerEmail('');
+    setSpotOwnerWebsite('');
+    setSpotCheckinReward('');
     setDetectedBanner('');
     setStatusMessage('');
     setImageFeedback(null);
@@ -413,6 +429,11 @@ export default function HiddenSpotsConfigurator({
     setSpotImageUrl(sp.imageUrl);
     setSpotTiktokUrl(sp.tiktokUrl || '');
     setSpotHasMiniSite(Boolean(sp.hasMiniSite));
+    setSpotOwnerName(sp.ownerName || '');
+    setSpotOwnerPhone(sp.ownerPhone || '');
+    setSpotOwnerEmail(sp.ownerEmail || '');
+    setSpotOwnerWebsite(sp.ownerWebsite || '');
+    setSpotCheckinReward(sp.checkinReward || '');
     setImagePreviewError(false);
     setImageFeedback(null);
     setDetectedBanner(`Editando "${sp.name}". Arrastra el pin en el mapa para reubicarlo.`);
@@ -470,6 +491,11 @@ export default function HiddenSpotsConfigurator({
       imageUrl: spotImageUrl || activeCapsule?.coverImage || coverPresets[0]?.url || '',
       tiktokUrl: spotTiktokUrl.trim() || undefined,
       hasMiniSite: spotHasMiniSite,
+      ownerName: spotHasMiniSite ? spotOwnerName.trim() || undefined : undefined,
+      ownerPhone: spotHasMiniSite ? spotOwnerPhone.trim() || undefined : undefined,
+      ownerEmail: spotHasMiniSite ? spotOwnerEmail.trim() || undefined : undefined,
+      ownerWebsite: spotHasMiniSite ? spotOwnerWebsite.trim() || undefined : undefined,
+      checkinReward: spotHasMiniSite ? spotCheckinReward.trim() || undefined : undefined,
       gps: {
         lat: Number.isFinite(parsedLat) ? parsedLat : centerLat,
         lng: Number.isFinite(parsedLng) ? parsedLng : centerLng,
@@ -1016,8 +1042,14 @@ export default function HiddenSpotsConfigurator({
               </div>
             </div>
 
-            {/* Checkbox for Mini-Site differentiator */}
-            <div className="bg-neutral-900 border border-neutral-700 rounded-xl p-3 space-y-1.5">
+            {/* Checkbox for Mini-Site differentiator + Owner & Check-in Fields */}
+            <div
+              className={`border rounded-xl p-3 space-y-2.5 transition ${
+                spotHasMiniSite
+                  ? 'bg-teal-950/25 border-teal-700/70'
+                  : 'bg-neutral-900 border-neutral-700'
+              }`}
+            >
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1033,6 +1065,114 @@ export default function HiddenSpotsConfigurator({
               <p className="text-[11px] text-neutral-400 pl-6 leading-relaxed">
                 Solo los rincones marcados con esta opción contarán con mini sitio web propio, código QR de check-in para visitantes y panel de administración de visitas.
               </p>
+
+              {spotHasMiniSite && (
+                <div className="pt-2.5 mt-1 border-t border-teal-800/50 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-teal-300">
+                      Datos del comercio / encargado para el Mini Sitio
+                    </span>
+                    {editingSpotId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const existingSpot = hiddenSpots.find((s) => s.id === editingSpotId);
+                          setViewingMiniSiteSpot({
+                            ...(existingSpot || {}),
+                            id: editingSpotId,
+                            capsuleId: selectedCapsuleId,
+                            name: spotName.trim() || existingSpot?.name || 'Rincón',
+                            category: spotCategory.trim() || existingSpot?.category || 'Rincón oculto',
+                            description: spotDescription.trim() || existingSpot?.description || '',
+                            photoTip: spotPhotoTip.trim() || existingSpot?.photoTip || '',
+                            bestTime: spotBestTime.trim() || existingSpot?.bestTime || '',
+                            imageUrl: spotImageUrl || existingSpot?.imageUrl || '',
+                            tiktokUrl: spotTiktokUrl.trim() || undefined,
+                            hasMiniSite: true,
+                            ownerName: spotOwnerName.trim() || undefined,
+                            ownerPhone: spotOwnerPhone.trim() || undefined,
+                            ownerEmail: spotOwnerEmail.trim() || undefined,
+                            ownerWebsite: spotOwnerWebsite.trim() || undefined,
+                            checkinReward: spotCheckinReward.trim() || undefined,
+                            gps: {
+                              lat: Number.isFinite(parsedLat) ? parsedLat : centerLat,
+                              lng: Number.isFinite(parsedLng) ? parsedLng : centerLng,
+                            },
+                          });
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-teal-900/70 hover:bg-teal-800 border border-teal-600/70 text-teal-100 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Ver Mini Sitio y QR</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-semibold text-neutral-300 mb-1">
+                        Nombre del encargado / negocio
+                      </label>
+                      <input
+                        type="text"
+                        value={spotOwnerName}
+                        onChange={(e) => setSpotOwnerName(e.target.value)}
+                        placeholder="Ej. Ruraltruck / Taller Pañul"
+                        className="w-full bg-neutral-950 border border-neutral-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-neutral-300 mb-1">
+                        Teléfono / WhatsApp (+56 9 ...)
+                      </label>
+                      <input
+                        type="text"
+                        value={spotOwnerPhone}
+                        onChange={(e) => setSpotOwnerPhone(e.target.value)}
+                        placeholder="+56 9 1234 5678"
+                        className="w-full bg-neutral-950 border border-neutral-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-neutral-300 mb-1">
+                        Correo electrónico de contacto
+                      </label>
+                      <input
+                        type="email"
+                        value={spotOwnerEmail}
+                        onChange={(e) => setSpotOwnerEmail(e.target.value)}
+                        placeholder="contacto@negocio.cl"
+                        className="w-full bg-neutral-950 border border-neutral-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-neutral-300 mb-1">
+                        Sitio web o Instagram (https://...)
+                      </label>
+                      <input
+                        type="url"
+                        value={spotOwnerWebsite}
+                        onChange={(e) => setSpotOwnerWebsite(e.target.value)}
+                        placeholder="https://instagram.com/..."
+                        className="w-full bg-neutral-950 border border-neutral-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-semibold text-emerald-300 mb-1">
+                      Beneficio o premio al escanear el QR de check-in (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={spotCheckinReward}
+                      onChange={(e) => setSpotCheckinReward(e.target.value)}
+                      placeholder="Ej. 10% dcto o café de cortesía mostrando esta pantalla"
+                      className="w-full bg-neutral-950 border border-neutral-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Visual Photo Strip, Paste & Own Upload */}
@@ -1350,6 +1490,13 @@ export default function HiddenSpotsConfigurator({
             sectorSpotsCount={sectorSpots.length}
             onUpdateSpot={(updated) => {
               setViewingMiniSiteSpot(updated);
+              if (editingSpotId === updated.id) {
+                setSpotOwnerName(updated.ownerName || '');
+                setSpotOwnerPhone(updated.ownerPhone || '');
+                setSpotOwnerEmail(updated.ownerEmail || '');
+                setSpotOwnerWebsite(updated.ownerWebsite || '');
+                setSpotCheckinReward(updated.checkinReward || '');
+              }
               upsertLocalSpot(updated);
               onSpotSaved(updated, true);
               fetchApiDetailed<{ success?: boolean; spot?: HiddenSpot }>('/api/hidden-spots', {

@@ -483,17 +483,21 @@ async function ensureSchemaAndSeed(db: D1Database): Promise<{ ok: boolean; error
     try {
       let hasSeededV1 = false;
       let hasSchemaV2Clean = false;
+      let hasSeededV2Defaults = false;
 
-      // Fast path: 1 single D1 query on cold isolate when schema_v2_clean & seed already exist
+      // Fast path: 1 single D1 query on cold isolate when schema_v2_clean & seeds already exist
       try {
         const { results: flagRows } = await db
-          .prepare(`SELECT key, value FROM meta_flags WHERE key IN ('seeded_v1', 'schema_v2_clean')`)
+          .prepare(
+            `SELECT key, value FROM meta_flags WHERE key IN ('seeded_v1', 'schema_v2_clean', 'seeded_v2_defaults')`
+          )
           .all<{ key: string; value: string }>();
         for (const r of flagRows || []) {
           if (r.key === 'seeded_v1' && r.value) hasSeededV1 = true;
           if (r.key === 'schema_v2_clean' && r.value) hasSchemaV2Clean = true;
+          if (r.key === 'seeded_v2_defaults' && r.value) hasSeededV2Defaults = true;
         }
-        if (hasSeededV1 && hasSchemaV2Clean) {
+        if (hasSeededV1 && hasSchemaV2Clean && hasSeededV2Defaults) {
           verifiedDbs.add(db);
           return { ok: true };
         }
@@ -505,11 +509,12 @@ async function ensureSchemaAndSeed(db: D1Database): Promise<{ ok: boolean; error
         .prepare(`CREATE TABLE IF NOT EXISTS meta_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)`)
         .run();
 
-      for (const spec of TABLE_MIGRATION_SPECS) {
-        await reconcileTableSchema(db, spec);
+      if (!hasSchemaV2Clean) {
+        for (const spec of TABLE_MIGRATION_SPECS) {
+          await reconcileTableSchema(db, spec);
+        }
+        await backfillMigratedMetadata(db);
       }
-
-      await backfillMigratedMetadata(db);
 
       const seededAfterCreate = hasSeededV1
         ? { value: '1' }
@@ -520,7 +525,8 @@ async function ensureSchemaAndSeed(db: D1Database): Promise<{ ok: boolean; error
 
       const nowIso = new Date().toISOString();
 
-      if (!seededAfterCreate) {
+      // Insert missing default seed records safely with INSERT OR IGNORE (preserves RURALTRUCK and custom edits)
+      if (!seededAfterCreate || !hasSeededV2Defaults) {
         const seedStatements: D1PreparedStatement[] = [];
         for (const cap of DEFAULT_CAPSULES) {
           seedStatements.push(
@@ -572,6 +578,9 @@ async function ensureSchemaAndSeed(db: D1Database): Promise<{ ok: boolean; error
         seedStatements.push(
           db
             .prepare(`INSERT OR REPLACE INTO meta_flags (key, value) VALUES ('seeded_v1', ?)`)
+            .bind(nowIso),
+          db
+            .prepare(`INSERT OR REPLACE INTO meta_flags (key, value) VALUES ('seeded_v2_defaults', ?)`)
             .bind(nowIso)
         );
         // Chunk seed statements into small batches of 5 to respect D1 limits
@@ -587,10 +596,12 @@ async function ensureSchemaAndSeed(db: D1Database): Promise<{ ok: boolean; error
         }
       }
 
-      await db
-        .prepare(`INSERT OR REPLACE INTO meta_flags (key, value) VALUES ('schema_v2_clean', ?)`)
-        .bind(nowIso)
-        .run();
+      if (!hasSchemaV2Clean) {
+        await db
+          .prepare(`INSERT OR REPLACE INTO meta_flags (key, value) VALUES ('schema_v2_clean', ?)`)
+          .bind(nowIso)
+          .run();
+      }
 
       verifiedDbs.add(db);
       return { ok: true };
