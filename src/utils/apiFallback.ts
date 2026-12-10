@@ -14,6 +14,7 @@ export const VISITOR_PROFILE_STORAGE_KEY = 'anida_visitor_profile';
 export const LOCAL_VISITORS_LIST_KEY = 'anida_guide_visitors_fallback';
 
 export const CLOUD_MIGRATED_KEY = 'anida_cloud_migrated_v1';
+export const LOCAL_DIRTY_KEY = 'anida_local_dirty_v1';
 
 export interface BackendHealthStatus {
   ok: boolean;
@@ -21,15 +22,53 @@ export interface BackendHealthStatus {
   dbBound: boolean;
 }
 
+export interface BootstrapResponse extends BackendHealthStatus {
+  capsules: MagnetCapsule[];
+  hiddenSpots: HiddenSpot[];
+}
+
+export function markLocalDirty(): void {
+  try {
+    localStorage.setItem(LOCAL_DIRTY_KEY, '1');
+  } catch {
+    // ignore
+  }
+}
+
+export function clearLocalDirty(): void {
+  try {
+    localStorage.removeItem(LOCAL_DIRTY_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function readRawStorageArray<T>(key: string): T[] | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Performs a fetch and only returns parsed JSON when the server genuinely
- * responded with an OK status AND an application/json Content-Type.
+ * Performs a fetch with a bounded timeout and only returns parsed JSON when the server
+ * genuinely responded with an OK status AND an application/json Content-Type.
  * On static hosts like Cloudflare Pages, unknown GET /api/* paths return 200 OK
  * with text/html (SPA fallback) and POST/DELETE return 405 — both cleanly return null here.
  */
-export async function fetchApiJson<T>(url: string, init?: RequestInit): Promise<T | null> {
+export async function fetchApiJson<T>(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = 7000
+): Promise<T | null> {
+  const controller = !init?.signal && typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
-    const res = await fetch(url, init);
+    const res = await fetch(url, controller ? { ...init, signal: controller.signal } : init);
     if (!res.ok) return null;
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.toLowerCase().includes('application/json')) {
@@ -38,6 +77,8 @@ export async function fetchApiJson<T>(url: string, init?: RequestInit): Promise<
     return (await res.json()) as T;
   } catch {
     return null;
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
   }
 }
 
@@ -49,15 +90,76 @@ export async function checkBackendHealth(): Promise<BackendHealthStatus> {
   return { ok: false, backend: 'local-only', dbBound: false };
 }
 
+export async function fetchBootstrapData(): Promise<{
+  health: BackendHealthStatus;
+  capsules: MagnetCapsule[] | null;
+  hiddenSpots: HiddenSpot[] | null;
+}> {
+  const boot = await fetchApiJson<BootstrapResponse>('/api/bootstrap');
+  if (boot && typeof boot.ok === 'boolean') {
+    return {
+      health: {
+        ok: boot.ok,
+        backend: boot.backend,
+        dbBound: boot.dbBound,
+      },
+      capsules: Array.isArray(boot.capsules) ? boot.capsules : null,
+      hiddenSpots: Array.isArray(boot.hiddenSpots) ? boot.hiddenSpots : null,
+    };
+  }
+
+  const [health, capsules, hiddenSpots] = await Promise.all([
+    checkBackendHealth(),
+    fetchApiJson<MagnetCapsule[]>('/api/capsules'),
+    fetchApiJson<HiddenSpot[]>('/api/hidden-spots'),
+  ]);
+  return { health, capsules, hiddenSpots };
+}
+
+export function hasPendingLocalSync(
+  serverCapsules: MagnetCapsule[],
+  serverSpots: HiddenSpot[]
+): boolean {
+  try {
+    if (localStorage.getItem(LOCAL_DIRTY_KEY) === '1') return true;
+    if (localStorage.getItem(CLOUD_MIGRATED_KEY)) return false;
+
+    const rawCaps = readRawStorageArray<MagnetCapsule>(CAPSULES_STORAGE_KEY);
+    const rawSpots = readRawStorageArray<HiddenSpot>(SPOTS_STORAGE_KEY);
+    const rawVisitors = loadLocalGuideVisitors();
+
+    if (!rawCaps && !rawSpots && rawVisitors.length === 0) {
+      localStorage.setItem(CLOUD_MIGRATED_KEY, new Date().toISOString());
+      return false;
+    }
+
+    const serverCapIds = new Set(serverCapsules.map((c) => c.id));
+    const serverSpotIds = new Set(serverSpots.map((s) => s.id));
+
+    const hasNewCap = Boolean(rawCaps?.some((c) => c?.id && !serverCapIds.has(c.id)));
+    const hasNewSpot = Boolean(rawSpots?.some((s) => s?.id && !serverSpotIds.has(s.id)));
+
+    if (!hasNewCap && !hasNewSpot && rawVisitors.length === 0) {
+      localStorage.setItem(CLOUD_MIGRATED_KEY, new Date().toISOString());
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Pushes locally saved spots, capsules, and visitors (created while offline or
- * before D1 was bound) up to the shared backend database without overwriting them.
+ * before D1 was bound) up to the shared backend database in parallel batches,
+ * skipping records that already match the server unless forcePushAll is true.
  */
 export async function syncLocalDataToCloud(
   serverCapsules: MagnetCapsule[],
   serverSpots: HiddenSpot[],
   currentReactCaps?: MagnetCapsule[],
-  currentReactSpots?: HiddenSpot[]
+  currentReactSpots?: HiddenSpot[],
+  options?: { forcePushAll?: boolean }
 ): Promise<{
   pushedCapsules: number;
   pushedSpots: number;
@@ -65,89 +167,132 @@ export async function syncLocalDataToCloud(
   capsules: MagnetCapsule[];
   spots: HiddenSpot[];
 }> {
-  let rawCaps = loadLocalCapsules();
-  let rawSpots = loadLocalSpots();
+  const forcePushAll = Boolean(options?.forcePushAll);
+  const rawStoredCaps = readRawStorageArray<MagnetCapsule>(CAPSULES_STORAGE_KEY);
+  const rawStoredSpots = readRawStorageArray<HiddenSpot>(SPOTS_STORAGE_KEY);
 
-  if (!rawCaps || rawCaps.length === 0) rawCaps = DEFAULT_CAPSULES;
-  if (!rawSpots || rawSpots.length === 0) rawSpots = DEFAULT_HIDDEN_SPOTS;
+  const serverSpotMap = new Map<string, HiddenSpot>();
+  if (Array.isArray(serverSpots)) {
+    for (const sp of serverSpots) {
+      if (sp?.id) serverSpotMap.set(sp.id, sp);
+    }
+  }
 
-  // IMPORTANT: Seed with defaults, local items, and current React state FIRST so nothing is ever lost
+  const serverCapMap = new Map<string, MagnetCapsule>();
+  if (Array.isArray(serverCapsules)) {
+    for (const cap of serverCapsules) {
+      if (cap?.id) serverCapMap.set(cap.id, cap);
+    }
+  }
+
+  // Merge maps without overwriting existing server records with stale defaults
   const mergedSpotsMap = new Map<string, HiddenSpot>();
-  for (const s of DEFAULT_HIDDEN_SPOTS) mergedSpotsMap.set(s.id, s);
-  for (const s of rawSpots) mergedSpotsMap.set(s.id, s);
+  if (forcePushAll) {
+    for (const s of DEFAULT_HIDDEN_SPOTS) mergedSpotsMap.set(s.id, s);
+  }
+  for (const s of serverSpotMap.values()) mergedSpotsMap.set(s.id, s);
+  if (rawStoredSpots) {
+    for (const s of rawStoredSpots) {
+      if (s?.id && (forcePushAll || !serverSpotMap.has(s.id))) {
+        mergedSpotsMap.set(s.id, s);
+      }
+    }
+  }
   if (Array.isArray(currentReactSpots)) {
     for (const s of currentReactSpots) {
-      if (s?.id) mergedSpotsMap.set(s.id, s);
+      if (s?.id && (forcePushAll || !serverSpotMap.has(s.id))) {
+        mergedSpotsMap.set(s.id, s);
+      }
     }
   }
 
   const mergedCapsMap = new Map<string, MagnetCapsule>();
-  for (const c of DEFAULT_CAPSULES) mergedCapsMap.set(c.id, c);
-  for (const c of rawCaps) mergedCapsMap.set(c.id, c);
+  if (forcePushAll) {
+    for (const c of DEFAULT_CAPSULES) mergedCapsMap.set(c.id, c);
+  }
+  for (const c of serverCapMap.values()) mergedCapsMap.set(c.id, c);
+  if (rawStoredCaps) {
+    for (const c of rawStoredCaps) {
+      if (c?.id && (forcePushAll || !serverCapMap.has(c.id))) {
+        mergedCapsMap.set(c.id, c);
+      }
+    }
+  }
   if (Array.isArray(currentReactCaps)) {
     for (const c of currentReactCaps) {
-      if (c?.id) mergedCapsMap.set(c.id, c);
+      if (c?.id && (forcePushAll || !serverCapMap.has(c.id))) {
+        mergedCapsMap.set(c.id, c);
+      }
     }
   }
 
-  if (Array.isArray(serverSpots)) {
-    for (const sp of serverSpots) {
-      if (sp?.id) mergedSpotsMap.set(sp.id, sp);
-    }
-  }
-  if (Array.isArray(serverCapsules)) {
-    for (const cap of serverCapsules) {
-      if (cap?.id) mergedCapsMap.set(cap.id, cap);
-    }
-  }
+  // Determine only the records that actually need pushing
+  const spotsToPush = Array.from(mergedSpotsMap.values()).filter((spot) => {
+    if (forcePushAll) return true;
+    const srv = serverSpotMap.get(spot.id);
+    if (!srv) return true;
+    return JSON.stringify(srv) !== JSON.stringify(spot);
+  });
+
+  const capsToPush = Array.from(mergedCapsMap.values()).filter((cap) => {
+    if (forcePushAll) return true;
+    const srv = serverCapMap.get(cap.id);
+    if (!srv) return true;
+    return JSON.stringify(srv) !== JSON.stringify(cap);
+  });
 
   let pushedSpots = 0;
-  for (const spot of mergedSpotsMap.values()) {
-    try {
-      const res = await fetchApiJson<{ success: boolean; spot?: HiddenSpot }>('/api/hidden-spots', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(spot),
-      });
-      if (res?.success) {
-        pushedSpots += 1;
-        if (res.spot) mergedSpotsMap.set(spot.id, res.spot);
-      }
-    } catch {
-      // Keep local copy regardless of network errors
-    }
+  if (spotsToPush.length > 0) {
+    const spotResults = await Promise.all(
+      spotsToPush.map(async (spot) => {
+        const res = await fetchApiJson<{ success: boolean; spot?: HiddenSpot }>('/api/hidden-spots', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(spot),
+        });
+        if (res?.success) {
+          if (res.spot) mergedSpotsMap.set(spot.id, res.spot);
+          return 1;
+        }
+        return 0;
+      })
+    );
+    pushedSpots = spotResults.reduce<number>((sum, n) => sum + n, 0);
   }
 
   let pushedCapsules = 0;
-  for (const cap of mergedCapsMap.values()) {
-    try {
-      const res = await fetchApiJson<{ success: boolean; capsule?: MagnetCapsule }>('/api/capsules', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cap),
-      });
-      if (res?.success) {
-        pushedCapsules += 1;
-        if (res.capsule) mergedCapsMap.set(cap.id, res.capsule);
-      }
-    } catch {
-      // Keep local copy regardless of network errors
-    }
+  if (capsToPush.length > 0) {
+    const capResults = await Promise.all(
+      capsToPush.map(async (cap) => {
+        const res = await fetchApiJson<{ success: boolean; capsule?: MagnetCapsule }>('/api/capsules', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cap),
+        });
+        if (res?.success) {
+          if (res.capsule) mergedCapsMap.set(cap.id, res.capsule);
+          return 1;
+        }
+        return 0;
+      })
+    );
+    pushedCapsules = capResults.reduce<number>((sum, n) => sum + n, 0);
   }
 
   let pushedVisitors = 0;
   const localVisitors = loadLocalGuideVisitors();
-  for (const v of localVisitors) {
-    try {
-      const res = await fetchApiJson<{ success: boolean }>('/api/guide-visitors', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(v),
-      });
-      if (res?.success) pushedVisitors += 1;
-    } catch {
-      // ignore
-    }
+  if (localVisitors.length > 0) {
+    const visitorResults = await Promise.all(
+      localVisitors.map(async (v) => {
+        const res = await fetchApiJson<{ success: boolean }>('/api/guide-visitors', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(v),
+        });
+        return res?.success ? 1 : 0;
+      })
+    );
+    pushedVisitors = visitorResults.reduce<number>((sum, n) => sum + n, 0);
   }
 
   const finalCaps = Array.from(mergedCapsMap.values());
@@ -158,6 +303,13 @@ export async function syncLocalDataToCloud(
 
   saveLocalCapsules(safeCaps);
   saveLocalSpots(safeSpots);
+
+  try {
+    localStorage.setItem(CLOUD_MIGRATED_KEY, new Date().toISOString());
+    clearLocalDirty();
+  } catch {
+    // ignore
+  }
 
   return {
     pushedCapsules,

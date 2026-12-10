@@ -89,14 +89,16 @@ import VisitorPassportModal from './components/VisitorPassportModal';
 import { DEFAULT_CAPSULES, DEFAULT_HIDDEN_SPOTS } from './data/seedData';
 import {
   BackendHealthStatus,
-  CLOUD_MIGRATED_KEY,
   checkBackendHealth,
   deleteLocalCapsule,
   deleteLocalSpot,
   fetchApiJson,
+  fetchBootstrapData,
+  hasPendingLocalSync,
   loadLocalCapsules,
   loadLocalSpots,
   loadVisitorProfile,
+  markLocalDirty,
   saveLocalCapsules,
   saveLocalSpots,
   saveVisitorProfile,
@@ -207,30 +209,94 @@ function SafeImage({
   );
 }
 
-export default function App() {
-  const [capsules, setCapsules] = useState<MagnetCapsule[]>([]);
-  const [hiddenSpots, setHiddenSpots] = useState<HiddenSpot[]>([]);
-  const [activeTagId, setActiveTagId] = useState<string>('pichilemu-042');
-  const [capsule, setCapsule] = useState<MagnetCapsule | null>(null);
+function resolveInitialAppBoot() {
+  const initialCapsules = loadLocalCapsules();
+  const initialSpots = loadLocalSpots();
+  const params =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search)
+      : new URLSearchParams();
 
-  const [role, setRole] = useState<UserRole>(() => {
-    if (typeof window !== 'undefined') {
-      const p = new URLSearchParams(window.location.search);
-      if (
-        p.get('configurador') === '1' ||
-        p.get('owner') === '1' ||
-        p.get('portal') === '1' ||
-        p.get('admin') === '1' ||
-        p.get('modo') === 'editor'
-      ) {
-        return 'propietario';
-      }
-    }
-    return 'visitante';
-  });
-  const [activeView, setActiveView] = useState<ActiveView>('home');
-  const [galleryLayout, setGalleryLayout] = useState<GalleryLayout>('mosaic');
-  const [storySortMode, setStorySortMode] = useState<StorySortMode>('chronological');
+  const urlLugar = params.get('lugar');
+  const urlOrden = params.get('orden') as StorySortMode | null;
+  const urlRincon = params.get('rincon');
+  const urlGuia = params.get('guia');
+
+  const isConfiguratorParam =
+    params.get('configurador') === '1' ||
+    params.get('modo') === 'editor' ||
+    params.get('owner') === '1';
+
+  const isPortalParam =
+    params.get('portal') === '1' ||
+    params.get('admin') === '1' ||
+    params.get('dueno') === '1';
+
+  const isCheckinParam =
+    params.get('checkin') === '1' ||
+    params.get('visita') === 'qr';
+
+  const initialSpot = urlRincon
+    ? initialSpots.find((s) => s.id === urlRincon) || null
+    : null;
+
+  const targetCapsuleId =
+    urlLugar || urlGuia || (initialSpot && !urlLugar && !urlGuia ? initialSpot.capsuleId : null);
+
+  const initialCapsule =
+    (targetCapsuleId ? initialCapsules.find((c) => c.id === targetCapsuleId) : null) ||
+    initialCapsules.find((c) => c.id === 'pichilemu-042') ||
+    initialCapsules[0] ||
+    null;
+
+  const hasValidOrden = Boolean(
+    urlOrden && ['chronological', 'geographic', 'fun', 'custom'].includes(urlOrden)
+  );
+
+  const isWalkinRincon = Boolean(
+    initialSpot && !isPortalParam && !urlLugar && !isConfiguratorParam
+  );
+
+  const initialRole: UserRole =
+    isConfiguratorParam || isPortalParam ? 'propietario' : 'visitante';
+
+  const initialActiveView: ActiveView =
+    urlGuia || isWalkinRincon ? 'guide' : 'home';
+
+  return {
+    initialCapsules,
+    initialSpots,
+    initialCapsule,
+    initialActiveTagId: initialCapsule?.id || 'pichilemu-042',
+    initialRole,
+    initialActiveView,
+    initialGalleryLayout: (hasValidOrden ? 'map' : 'mosaic') as GalleryLayout,
+    initialSortMode: (hasValidOrden && urlOrden ? urlOrden : 'chronological') as StorySortMode,
+    initialIsConfiguratorSession: isConfiguratorParam || (isPortalParam && !urlRincon),
+    initialShowOwnerVisitorPortal: isPortalParam && !urlRincon,
+    initialIsWalkinGuideSession: Boolean(urlGuia) || isWalkinRincon,
+    initialMiniSiteSpot: initialSpot,
+    initialMiniSiteMode: (initialSpot && isPortalParam ? 'owner' : 'public') as 'public' | 'owner',
+    initialMiniSiteCanManage: Boolean(initialSpot && isPortalParam),
+    initialMiniSiteIsCheckin: Boolean(initialSpot && !isPortalParam && isCheckinParam),
+    initialCheckinMessage:
+      isCheckinParam && !urlRincon
+        ? '¡Visita registrada con éxito en el lugar! Bienvenido a ANIDA Recuerdos.'
+        : '',
+  };
+}
+
+export default function App() {
+  const [initialBoot] = useState(() => resolveInitialAppBoot());
+  const [capsules, setCapsules] = useState<MagnetCapsule[]>(initialBoot.initialCapsules);
+  const [hiddenSpots, setHiddenSpots] = useState<HiddenSpot[]>(initialBoot.initialSpots);
+  const [activeTagId, setActiveTagId] = useState<string>(initialBoot.initialActiveTagId);
+  const [capsule, setCapsule] = useState<MagnetCapsule | null>(initialBoot.initialCapsule);
+
+  const [role, setRole] = useState<UserRole>(initialBoot.initialRole);
+  const [activeView, setActiveView] = useState<ActiveView>(initialBoot.initialActiveView);
+  const [galleryLayout, setGalleryLayout] = useState<GalleryLayout>(initialBoot.initialGalleryLayout);
+  const [storySortMode, setStorySortMode] = useState<StorySortMode>(initialBoot.initialSortMode);
   const [funSeed, setFunSeed] = useState<number>(1);
   const [focusedSpotId, setFocusedSpotId] = useState<string | null>(null);
   const [orientationFilter, setOrientationFilter] = useState<OrientationFilter>('all');
@@ -248,14 +314,28 @@ export default function App() {
   const [showEditPlaceModal, setShowEditPlaceModal] = useState<boolean>(false);
   const [showShareModal, setShowShareModal] = useState<boolean>(false);
   const [selectedStoryIndex, setSelectedStoryIndex] = useState<number | null>(null);
-  const [showOwnerVisitorPortal, setShowOwnerVisitorPortal] = useState<boolean>(false);
-  const [activeMiniSiteSpot, setActiveMiniSiteSpot] = useState<HiddenSpot | null>(null);
-  const [activeMiniSiteMode, setActiveMiniSiteMode] = useState<'public' | 'owner'>('public');
-  const [activeMiniSiteCanManage, setActiveMiniSiteCanManage] = useState<boolean>(false);
-  const [activeMiniSiteIsCheckin, setActiveMiniSiteIsCheckin] = useState<boolean>(false);
-  const [isWalkinGuideSession, setIsWalkinGuideSession] = useState<boolean>(false);
+  const [showOwnerVisitorPortal, setShowOwnerVisitorPortal] = useState<boolean>(
+    initialBoot.initialShowOwnerVisitorPortal
+  );
+  const [activeMiniSiteSpot, setActiveMiniSiteSpot] = useState<HiddenSpot | null>(
+    initialBoot.initialMiniSiteSpot
+  );
+  const [activeMiniSiteMode, setActiveMiniSiteMode] = useState<'public' | 'owner'>(
+    initialBoot.initialMiniSiteMode
+  );
+  const [activeMiniSiteCanManage, setActiveMiniSiteCanManage] = useState<boolean>(
+    initialBoot.initialMiniSiteCanManage
+  );
+  const [activeMiniSiteIsCheckin, setActiveMiniSiteIsCheckin] = useState<boolean>(
+    initialBoot.initialMiniSiteIsCheckin
+  );
+  const [isWalkinGuideSession, setIsWalkinGuideSession] = useState<boolean>(
+    initialBoot.initialIsWalkinGuideSession
+  );
   const [unlockedSpotIds, setUnlockedSpotIds] = useState<string[]>([]);
-  const [checkinWelcomeMessage, setCheckinWelcomeMessage] = useState<string>('');
+  const [checkinWelcomeMessage, setCheckinWelcomeMessage] = useState<string>(
+    initialBoot.initialCheckinMessage
+  );
   const [visitorProfile, setVisitorProfile] = useState<VisitorPassportProfile | null>(() =>
     loadVisitorProfile()
   );
@@ -305,10 +385,12 @@ export default function App() {
   const [analyticsRefreshSignal, setAnalyticsRefreshSignal] = useState<number>(0);
   const [activeSpotId, setActiveSpotId] = useState<string | null>(null);
   const lastTrackedScanRef = useRef<string>('');
-  const [isConfiguratorSession, setIsConfiguratorSession] = useState<boolean>(false);
+  const [isConfiguratorSession, setIsConfiguratorSession] = useState<boolean>(
+    initialBoot.initialIsConfiguratorSession
+  );
   const [copiedShortcut, setCopiedShortcut] = useState<boolean>(false);
 
-  const [spotCapsuleId, setSpotCapsuleId] = useState<string>('pichilemu-042');
+  const [spotCapsuleId, setSpotCapsuleId] = useState<string>(initialBoot.initialActiveTagId);
   const [confirmDeleteSpotId, setConfirmDeleteSpotId] = useState<string | null>(null);
   const [backendHealth, setBackendHealth] = useState<BackendHealthStatus | null>(null);
   const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
@@ -355,77 +437,120 @@ export default function App() {
     setSelectedStoryIndex(globalIdx);
   };
 
-  // Load capsules and curated hidden spots from backend with robust static fallbacks
+  // Refresh capsules and curated hidden spots from backend in background (never blocks initial render)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const urlLugar = params.get('lugar');
-    const urlOrden = params.get('orden') as StorySortMode | null;
-    const isConfiguratorParam =
-      params.get('configurador') === '1' ||
-      params.get('modo') === 'editor' ||
-      params.get('owner') === '1';
-
-    if (isConfiguratorParam) {
-      setIsConfiguratorSession(true);
-      setRole('propietario');
-    }
-
     const urlRincon = params.get('rincon');
-    const urlGuia = params.get('guia');
-
-    const isPortalParam =
-      params.get('portal') === '1' ||
-      params.get('admin') === '1' ||
-      params.get('dueno') === '1';
-
-    if (isPortalParam && !urlRincon) {
-      setIsConfiguratorSession(true);
-      setRole('propietario');
-      setShowOwnerVisitorPortal(true);
-    }
-
     const isCheckinParam =
       params.get('checkin') === '1' ||
       params.get('visita') === 'qr';
 
     if (isCheckinParam && !urlRincon) {
-      setCheckinWelcomeMessage('¡Visita registrada con éxito en el lugar! Bienvenido a ANIDA Recuerdos.');
-      setTimeout(() => setCheckinWelcomeMessage(''), 7000);
+      const timer = window.setTimeout(() => setCheckinWelcomeMessage(''), 7000);
+      return () => window.clearTimeout(timer);
     }
+  }, []);
 
-    if (
-      urlOrden &&
-      ['chronological', 'geographic', 'fun', 'custom'].includes(urlOrden)
-    ) {
-      setStorySortMode(urlOrden);
-      setGalleryLayout('map');
-    }
+  useEffect(() => {
+    let cancelled = false;
+    const params = new URLSearchParams(window.location.search);
+    const urlLugar = params.get('lugar');
+    const urlRincon = params.get('rincon');
+    const urlGuia = params.get('guia');
+    const isConfiguratorParam =
+      params.get('configurador') === '1' ||
+      params.get('modo') === 'editor' ||
+      params.get('owner') === '1';
+    const isPortalParam =
+      params.get('portal') === '1' ||
+      params.get('admin') === '1' ||
+      params.get('dueno') === '1';
+    const isCheckinParam =
+      params.get('checkin') === '1' ||
+      params.get('visita') === 'qr';
+
+    const applyLoadedData = (
+      loadedCapsules: MagnetCapsule[],
+      loadedSpots: HiddenSpot[]
+    ) => {
+      if (cancelled) return;
+      saveLocalCapsules(loadedCapsules);
+      saveLocalSpots(loadedSpots);
+      setCapsules(loadedCapsules);
+      setHiddenSpots(loadedSpots);
+
+      const matchedSpot = urlRincon
+        ? loadedSpots.find((s) => s.id === urlRincon)
+        : undefined;
+      const targetCapsuleId =
+        urlLugar || urlGuia || (matchedSpot && !urlLugar && !urlGuia ? matchedSpot.capsuleId : null);
+
+      setActiveTagId((currentId) => {
+        const found =
+          (targetCapsuleId ? loadedCapsules.find((c) => c.id === targetCapsuleId) : null) ||
+          loadedCapsules.find((c) => c.id === currentId) ||
+          loadedCapsules[0];
+        if (found) {
+          setCapsule(found);
+          setSpotCapsuleId(found.id);
+          return found.id;
+        }
+        return currentId;
+      });
+
+      if (matchedSpot) {
+        setActiveMiniSiteSpot((prev) => {
+          if (prev && prev.id === matchedSpot.id) {
+            return matchedSpot;
+          }
+          if (!initialBoot.initialMiniSiteSpot) {
+            if (isPortalParam) {
+              setActiveMiniSiteMode('owner');
+              setActiveMiniSiteCanManage(true);
+              setActiveMiniSiteIsCheckin(false);
+            } else {
+              setActiveMiniSiteMode('public');
+              setActiveMiniSiteCanManage(false);
+              setActiveMiniSiteIsCheckin(isCheckinParam);
+              if (!urlLugar && !isConfiguratorParam) {
+                setIsWalkinGuideSession(true);
+                setActiveView('guide');
+              }
+            }
+            return matchedSpot;
+          }
+          return prev;
+        });
+      }
+    };
 
     const loadData = async () => {
-      const [health, apiCaps, apiSpots] = await Promise.all([
-        checkBackendHealth(),
-        fetchApiJson<MagnetCapsule[]>('/api/capsules'),
-        fetchApiJson<HiddenSpot[]>('/api/hidden-spots'),
-      ]);
+      const { health, capsules: apiCaps, hiddenSpots: apiSpots } =
+        await fetchBootstrapData();
+      if (cancelled) return;
       setBackendHealth(health);
-
-      let loadedCapsules: MagnetCapsule[] = [];
-      let loadedSpots: HiddenSpot[] | null = null;
-
-      const localCaps = loadLocalCapsules();
-      const localSpots = loadLocalSpots();
 
       const hasCloudDb = health.ok && health.dbBound;
       if (hasCloudDb && Array.isArray(apiCaps) && Array.isArray(apiSpots)) {
-        const synced = await syncLocalDataToCloud(apiCaps, apiSpots);
-        loadedCapsules = synced.capsules.length > 0 ? synced.capsules : (localCaps.length > 0 ? localCaps : DEFAULT_CAPSULES);
-        loadedSpots = synced.spots.length > 0 ? synced.spots : (localSpots.length > 0 ? localSpots : DEFAULT_HIDDEN_SPOTS);
-        if (synced.pushedSpots > 0 || synced.pushedCapsules > 0) {
-          setCloudSyncNotice(
-            `Se sincronizaron ${synced.pushedCapsules} sitio(s) y ${synced.pushedSpots} rincón(es) locales a la base de datos compartida.`
-          );
+        const safeCaps = apiCaps.length > 0 ? apiCaps : loadLocalCapsules();
+        const safeSpots = apiSpots.length > 0 ? apiSpots : loadLocalSpots();
+        applyLoadedData(safeCaps, safeSpots);
+
+        // Only push genuinely unsynced local-only items in the background (0 requests for normal visitors)
+        if (hasPendingLocalSync(safeCaps, safeSpots)) {
+          syncLocalDataToCloud(safeCaps, safeSpots).then((synced) => {
+            if (cancelled) return;
+            if (synced.pushedSpots > 0 || synced.pushedCapsules > 0) {
+              applyLoadedData(synced.capsules, synced.spots);
+              setCloudSyncNotice(
+                `Se sincronizaron ${synced.pushedCapsules} sitio(s) y ${synced.pushedSpots} rincón(es) locales a la base de datos compartida.`
+              );
+            }
+          });
         }
       } else {
+        const localCaps = loadLocalCapsules();
+        const localSpots = loadLocalSpots();
         const capMap = new Map<string, MagnetCapsule>();
         for (const c of DEFAULT_CAPSULES) capMap.set(c.id, c);
         for (const c of localCaps) capMap.set(c.id, c);
@@ -434,8 +559,7 @@ export default function App() {
             if (c?.id) capMap.set(c.id, c);
           }
         }
-        loadedCapsules = Array.from(capMap.values());
-        if (loadedCapsules.length === 0) loadedCapsules = DEFAULT_CAPSULES;
+        const loadedCapsules = Array.from(capMap.values());
 
         const spotMap = new Map<string, HiddenSpot>();
         for (const s of DEFAULT_HIDDEN_SPOTS) spotMap.set(s.id, s);
@@ -445,60 +569,19 @@ export default function App() {
             if (s?.id) spotMap.set(s.id, s);
           }
         }
-        loadedSpots = Array.from(spotMap.values());
-        if (loadedSpots.length === 0) loadedSpots = DEFAULT_HIDDEN_SPOTS;
-      }
+        const loadedSpots = Array.from(spotMap.values());
 
-      saveLocalCapsules(loadedCapsules);
-      saveLocalSpots(loadedSpots);
-
-      setCapsules(loadedCapsules);
-      const targetCapsuleId = urlLugar || urlGuia;
-      const found =
-        (targetCapsuleId ? loadedCapsules.find((c) => c.id === targetCapsuleId) : null) ||
-        loadedCapsules.find((c) => c.id === activeTagId) ||
-        loadedCapsules[0];
-      if (found) {
-        setCapsule(found);
-        setActiveTagId(found.id);
-        setSpotCapsuleId(found.id);
-      }
-
-      if (urlGuia) {
-        setIsWalkinGuideSession(true);
-        setActiveView('guide');
-      }
-
-      setHiddenSpots(loadedSpots);
-
-      if (urlRincon && Array.isArray(loadedSpots)) {
-        const foundSpot = loadedSpots.find((s) => s.id === urlRincon);
-        if (foundSpot) {
-          const spotCapsule = loadedCapsules.find((c) => c.id === foundSpot.capsuleId);
-          if (spotCapsule && !urlLugar && !urlGuia) {
-            setCapsule(spotCapsule);
-            setActiveTagId(spotCapsule.id);
-            setSpotCapsuleId(spotCapsule.id);
-          }
-          if (isPortalParam) {
-            setActiveMiniSiteMode('owner');
-            setActiveMiniSiteCanManage(true);
-            setActiveMiniSiteIsCheckin(false);
-          } else {
-            setActiveMiniSiteMode('public');
-            setActiveMiniSiteCanManage(false);
-            setActiveMiniSiteIsCheckin(isCheckinParam);
-            if (!urlLugar && !isConfiguratorParam) {
-              setIsWalkinGuideSession(true);
-              setActiveView('guide');
-            }
-          }
-          setActiveMiniSiteSpot(foundSpot);
-        }
+        applyLoadedData(
+          loadedCapsules.length > 0 ? loadedCapsules : DEFAULT_CAPSULES,
+          loadedSpots.length > 0 ? loadedSpots : DEFAULT_HIDDEN_SPOTS
+        );
       }
     };
 
     loadData();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -673,11 +756,14 @@ export default function App() {
 
   const persistCapsule = async (updatedCap: MagnetCapsule) => {
     upsertLocalCapsule(updatedCap);
-    await fetchApiJson('/api/capsules', {
+    const res = await fetchApiJson('/api/capsules', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updatedCap),
     });
+    if (!res) {
+      markLocalDirty();
+    }
   };
 
   const buildSlug = (name: string) =>
@@ -1355,28 +1441,16 @@ export default function App() {
                     setIsSyncingCloud(true);
                     setCloudSyncNotice('');
                     try {
-                      const serverCaps = (await fetchApiJson<MagnetCapsule[]>('/api/capsules')) || [];
-                      const serverSpots = (await fetchApiJson<HiddenSpot[]>('/api/hidden-spots')) || [];
-                      // Push current React state + localStorage items up to the shared DB
-                      let pushedS = 0;
-                      let pushedC = 0;
-                      for (const cap of capsules) {
-                        const res = await fetchApiJson<{ success: boolean }>('/api/capsules', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify(cap),
-                        });
-                        if (res?.success) pushedC += 1;
-                      }
-                      for (const sp of hiddenSpots) {
-                        const res = await fetchApiJson<{ success: boolean }>('/api/hidden-spots', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify(sp),
-                        });
-                        if (res?.success) pushedS += 1;
-                      }
-                      const extra = await syncLocalDataToCloud(serverCaps, serverSpots, capsules, hiddenSpots);
+                      const boot = await fetchBootstrapData();
+                      const serverCaps = boot.capsules || [];
+                      const serverSpots = boot.hiddenSpots || [];
+                      const extra = await syncLocalDataToCloud(
+                        serverCaps,
+                        serverSpots,
+                        capsules,
+                        hiddenSpots,
+                        { forcePushAll: true }
+                      );
                       if (extra.capsules && extra.capsules.length > 0) {
                         setCapsules(extra.capsules);
                         saveLocalCapsules(extra.capsules);
@@ -1386,7 +1460,7 @@ export default function App() {
                         saveLocalSpots(extra.spots);
                       }
                       setCloudSyncNotice(
-                        `Sincronización completa: ${Math.max(pushedC, extra.pushedCapsules)} sitio(s) y ${Math.max(pushedS, extra.pushedSpots)} rincón(es) en la base compartida.`
+                        `Sincronización completa: ${extra.pushedCapsules} sitio(s) y ${extra.pushedSpots} rincón(es) en la base compartida.`
                       );
                     } finally {
                       setIsSyncingCloud(false);

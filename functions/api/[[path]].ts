@@ -170,141 +170,158 @@ function computeDistanceKm(a: { lat: number; lng: number }, b: { lat: number; ln
   return 2 * R * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
 }
 
+const verifiedDbs = new WeakSet<object>();
+const initDbPromises = new WeakMap<object, Promise<void>>();
+
 async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
-  try {
-    await db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS meta_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)`
-      )
-      .run()
-      .catch(() => {});
-    await db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS capsules (
-          id TEXT PRIMARY KEY,
-          mode TEXT NOT NULL DEFAULT 'turismo',
-          code TEXT NOT NULL,
-          title TEXT NOT NULL,
-          location_name TEXT NOT NULL,
-          data_json TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        )`
-      )
-      .run()
-      .catch(() => {});
-    await db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS hidden_spots (
-          id TEXT PRIMARY KEY,
-          capsule_id TEXT NOT NULL,
-          name TEXT NOT NULL,
-          category TEXT NOT NULL,
-          has_mini_site INTEGER NOT NULL DEFAULT 0,
-          data_json TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        )`
-      )
-      .run()
-      .catch(() => {});
-    await db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS spot_categories (
-          category TEXT PRIMARY KEY,
-          label TEXT NOT NULL,
-          best_time TEXT NOT NULL,
-          photo_tip TEXT NOT NULL,
-          sort_order INTEGER NOT NULL DEFAULT 0
-        )`
-      )
-      .run()
-      .catch(() => {});
-    await db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS guide_visitors (
-          visitor_id TEXT PRIMARY KEY,
-          email TEXT NOT NULL DEFAULT '',
-          visitor_type TEXT NOT NULL DEFAULT 'guia_visitante',
-          capsule_id TEXT NOT NULL,
-          data_json TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        )`
-      )
-      .run()
-      .catch(() => {});
-    await db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS analytics_state (
-          id TEXT PRIMARY KEY,
-          data_json TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        )`
-      )
-      .run()
-      .catch(() => {});
+  if (verifiedDbs.has(db)) return;
 
-    const seeded = await db
-      .prepare(`SELECT value FROM meta_flags WHERE key = 'seeded_v1'`)
-      .first<{ value: string }>()
-      .catch(() => null);
-
-    if (!seeded) {
-      const nowIso = new Date().toISOString();
-      for (const cap of DEFAULT_CAPSULES) {
-        await db
-          .prepare(
-            `INSERT OR IGNORE INTO capsules (id, mode, code, title, location_name, data_json, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`
-          )
-          .bind(
-            cap.id,
-            cap.mode,
-            cap.code,
-            cap.title,
-            cap.locationName,
-            JSON.stringify(cap),
-            nowIso
-          )
-          .run()
-          .catch(() => {});
-      }
-      for (const sp of DEFAULT_HIDDEN_SPOTS) {
-        await db
-          .prepare(
-            `INSERT OR IGNORE INTO hidden_spots (id, capsule_id, name, category, has_mini_site, data_json, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`
-          )
-          .bind(
-            sp.id,
-            sp.capsuleId,
-            sp.name,
-            sp.category,
-            sp.hasMiniSite ? 1 : 0,
-            JSON.stringify(sp),
-            nowIso
-          )
-          .run()
-          .catch(() => {});
-      }
-      for (let idx = 0; idx < DEFAULT_CATEGORIES.length; idx++) {
-        const c = DEFAULT_CATEGORIES[idx];
-        await db
-          .prepare(
-            `INSERT OR IGNORE INTO spot_categories (category, label, best_time, photo_tip, sort_order)
-             VALUES (?, ?, ?, ?, ?)`
-          )
-          .bind(c.category, c.label, c.bestTime, c.photoTip, idx)
-          .run()
-          .catch(() => {});
-      }
-      await db
-        .prepare(`INSERT OR REPLACE INTO meta_flags (key, value) VALUES ('seeded_v1', ?)`)
-        .bind(nowIso)
-        .run()
-        .catch(() => {});
-    }
-  } catch (err) {
-    console.error('ensureSchemaAndSeed error:', err);
+  const existingPromise = initDbPromises.get(db);
+  if (existingPromise) {
+    return existingPromise;
   }
+
+  const runInit = (async () => {
+    try {
+      // Fast path: 1 single D1 query on cold isolate when tables & seed already exist
+      try {
+        const seeded = await db
+          .prepare(`SELECT value FROM meta_flags WHERE key = 'seeded_v1'`)
+          .first<{ value: string }>();
+        if (seeded?.value) {
+          verifiedDbs.add(db);
+          return;
+        }
+      } catch {
+        // Table meta_flags does not exist yet — create schema below
+      }
+
+      // Create all tables in a single D1 batch roundtrip
+      await db.batch([
+        db.prepare(`CREATE TABLE IF NOT EXISTS meta_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)`),
+        db.prepare(
+          `CREATE TABLE IF NOT EXISTS capsules (
+            id TEXT PRIMARY KEY,
+            mode TEXT NOT NULL DEFAULT 'turismo',
+            code TEXT NOT NULL,
+            title TEXT NOT NULL,
+            location_name TEXT NOT NULL,
+            data_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          )`
+        ),
+        db.prepare(
+          `CREATE TABLE IF NOT EXISTS hidden_spots (
+            id TEXT PRIMARY KEY,
+            capsule_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            has_mini_site INTEGER NOT NULL DEFAULT 0,
+            data_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          )`
+        ),
+        db.prepare(
+          `CREATE TABLE IF NOT EXISTS spot_categories (
+            category TEXT PRIMARY KEY,
+            label TEXT NOT NULL,
+            best_time TEXT NOT NULL,
+            photo_tip TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0
+          )`
+        ),
+        db.prepare(
+          `CREATE TABLE IF NOT EXISTS guide_visitors (
+            visitor_id TEXT PRIMARY KEY,
+            email TEXT NOT NULL DEFAULT '',
+            visitor_type TEXT NOT NULL DEFAULT 'guia_visitante',
+            capsule_id TEXT NOT NULL,
+            data_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          )`
+        ),
+        db.prepare(
+          `CREATE TABLE IF NOT EXISTS analytics_state (
+            id TEXT PRIMARY KEY,
+            data_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          )`
+        ),
+      ]);
+
+      const seededAfterCreate = await db
+        .prepare(`SELECT value FROM meta_flags WHERE key = 'seeded_v1'`)
+        .first<{ value: string }>()
+        .catch(() => null);
+
+      if (!seededAfterCreate) {
+        const nowIso = new Date().toISOString();
+        const seedStatements: D1PreparedStatement[] = [];
+        for (const cap of DEFAULT_CAPSULES) {
+          seedStatements.push(
+            db
+              .prepare(
+                `INSERT OR IGNORE INTO capsules (id, mode, code, title, location_name, data_json, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)`
+              )
+              .bind(
+                cap.id,
+                cap.mode,
+                cap.code,
+                cap.title,
+                cap.locationName,
+                JSON.stringify(cap),
+                nowIso
+              )
+          );
+        }
+        for (const sp of DEFAULT_HIDDEN_SPOTS) {
+          seedStatements.push(
+            db
+              .prepare(
+                `INSERT OR IGNORE INTO hidden_spots (id, capsule_id, name, category, has_mini_site, data_json, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)`
+              )
+              .bind(
+                sp.id,
+                sp.capsuleId,
+                sp.name,
+                sp.category,
+                sp.hasMiniSite ? 1 : 0,
+                JSON.stringify(sp),
+                nowIso
+              )
+          );
+        }
+        for (let idx = 0; idx < DEFAULT_CATEGORIES.length; idx++) {
+          const c = DEFAULT_CATEGORIES[idx];
+          seedStatements.push(
+            db
+              .prepare(
+                `INSERT OR IGNORE INTO spot_categories (category, label, best_time, photo_tip, sort_order)
+                 VALUES (?, ?, ?, ?, ?)`
+              )
+              .bind(c.category, c.label, c.bestTime, c.photoTip, idx)
+          );
+        }
+        seedStatements.push(
+          db
+            .prepare(`INSERT OR REPLACE INTO meta_flags (key, value) VALUES ('seeded_v1', ?)`)
+            .bind(nowIso)
+        );
+        await db.batch(seedStatements);
+      }
+
+      verifiedDbs.add(db);
+    } catch (err) {
+      console.error('ensureSchemaAndSeed error:', err);
+    } finally {
+      initDbPromises.delete(db);
+    }
+  })();
+
+  initDbPromises.set(db, runInit);
+  return runInit;
 }
 
 async function getAllCapsules(db: D1Database): Promise<MagnetCapsule[]> {
@@ -841,6 +858,33 @@ async function handlePagesRequest(context: PagesContext): Promise<Response> {
       backend: 'cloudflare-d1',
       dbBound: Boolean(resolvedDb.db),
       bindingName: resolvedDb.bindingName,
+    });
+  }
+
+  // Single-request bootstrap endpoint (health + capsules + hiddenSpots in 1 roundtrip)
+  if (method === 'GET' && subPath === '/bootstrap') {
+    if (!resolvedDb.db) {
+      return jsonResponse({
+        ok: false,
+        backend: 'cloudflare-d1',
+        dbBound: false,
+        bindingName: null,
+        capsules: [],
+        hiddenSpots: [],
+      });
+    }
+    await ensureSchemaAndSeed(resolvedDb.db);
+    const [capsules, hiddenSpots] = await Promise.all([
+      getAllCapsules(resolvedDb.db),
+      getAllSpots(resolvedDb.db),
+    ]);
+    return jsonResponse({
+      ok: true,
+      backend: 'cloudflare-d1',
+      dbBound: true,
+      bindingName: resolvedDb.bindingName,
+      capsules,
+      hiddenSpots,
     });
   }
 
