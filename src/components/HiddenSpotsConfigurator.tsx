@@ -41,6 +41,7 @@ interface HiddenSpotsConfiguratorProps {
   onSpotSaved: (spot: HiddenSpot, isUpdate: boolean) => void;
   onSpotDeleted: (spotId: string) => void;
   onOptimizeImage: (file: File, cb: (dataUrl: string) => void) => void;
+  cloudDbConnected?: boolean;
 }
 
 export default function HiddenSpotsConfigurator({
@@ -52,6 +53,7 @@ export default function HiddenSpotsConfigurator({
   onSpotSaved,
   onSpotDeleted,
   onOptimizeImage,
+  cloudDbConnected = true,
 }: HiddenSpotsConfiguratorProps) {
   const [categoryPresets, setCategoryPresets] = useState<Array<{
     label: string;
@@ -155,6 +157,7 @@ export default function HiddenSpotsConfigurator({
   const [detectedBanner, setDetectedBanner] = useState<string>('');
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
+  const [statusIsLocalOnly, setStatusIsLocalOnly] = useState<boolean>(false);
   const [showCardPreview, setShowCardPreview] = useState<boolean>(true);
   const [imageFeedback, setImageFeedback] = useState<{
     type: 'ok' | 'err';
@@ -479,22 +482,29 @@ export default function HiddenSpotsConfigurator({
       });
 
       const savedSpot = apiData?.spot || spotRecord;
+      const savedInCloud = Boolean(apiData?.spot);
       upsertLocalSpot(savedSpot);
       onSpotSaved(savedSpot, isUpdate);
       resetDraft();
+      setStatusIsLocalOnly(!savedInCloud);
       setStatusMessage(
-        isUpdate
-          ? `Rincón "${savedSpot.name}" actualizado.`
-          : `Rincón "${savedSpot.name}" guardado en la guía.`
+        savedInCloud
+          ? isUpdate
+            ? `Rincón "${savedSpot.name}" actualizado en la base compartida (visible en todas las cuentas).`
+            : `Rincón "${savedSpot.name}" guardado en la base compartida (visible en todas las cuentas).`
+          : isUpdate
+          ? `Rincón "${savedSpot.name}" actualizado SOLO en este navegador (sin conexión D1 compartida).`
+          : `Rincón "${savedSpot.name}" guardado SOLO en este navegador (sin conexión D1 compartida).`
       );
     } catch {
       upsertLocalSpot(spotRecord);
       onSpotSaved(spotRecord, isUpdate);
       resetDraft();
+      setStatusIsLocalOnly(true);
       setStatusMessage(
         isUpdate
-          ? `Rincón "${spotRecord.name}" actualizado en este navegador.`
-          : `Rincón "${spotRecord.name}" guardado en este navegador.`
+          ? `Rincón "${spotRecord.name}" actualizado SOLO en este navegador.`
+          : `Rincón "${spotRecord.name}" guardado SOLO en este navegador.`
       );
     } finally {
       setIsSaving(false);
@@ -1139,6 +1149,14 @@ export default function HiddenSpotsConfigurator({
               </div>
             </div>
 
+            {!cloudDbConnected && (
+              <div className="rounded-lg bg-amber-950/70 border border-amber-600/60 px-3 py-2 text-[11px] text-amber-200 leading-relaxed">
+                <strong className="text-amber-300">Guardado solo local:</strong> Falta enlazar la base de datos{' '}
+                <span className="font-mono text-amber-100">DB</span> en Cloudflare Pages (
+                <span className="font-mono text-amber-100">Settings → Bindings / Functions</span>). Mientras no esté conectada, los cambios solo se verán en este navegador.
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="submit"
@@ -1181,7 +1199,11 @@ export default function HiddenSpotsConfigurator({
             </div>
 
             {statusMessage && (
-              <p className="text-[11px] text-emerald-400 font-medium">
+              <p
+                className={`text-[11px] font-medium ${
+                  statusIsLocalOnly ? 'text-amber-300' : 'text-emerald-400'
+                }`}
+              >
                 {statusMessage}
               </p>
             )}

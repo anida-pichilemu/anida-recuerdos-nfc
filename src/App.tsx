@@ -1348,7 +1348,7 @@ export default function App() {
                 </div>
               </div>
 
-              {backendHealth.ok && backendHealth.dbBound && (
+              {backendHealth.ok && backendHealth.dbBound ? (
                 <button
                   type="button"
                   disabled={isSyncingCloud}
@@ -1394,6 +1394,30 @@ export default function App() {
                   <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
                   <span>{isSyncingCloud ? 'Sincronizando...' : 'Sincronizar todo a la nube'}</span>
                 </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isSyncingCloud}
+                  onClick={async () => {
+                    setIsSyncingCloud(true);
+                    setCloudSyncNotice('');
+                    try {
+                      const h = await checkBackendHealth();
+                      setBackendHealth(h);
+                      if (h.ok && h.dbBound) {
+                        setCloudSyncNotice('Conexión D1 detectada. Ya puedes presionar "Sincronizar todo a la nube".');
+                      } else {
+                        setCloudSyncNotice('Aún no se detecta el enlace D1 en Cloudflare Pages (asegúrate de enlazar en Producción y re-desplegar).');
+                      }
+                    } finally {
+                      setIsSyncingCloud(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-600 disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingCloud ? 'Verificando...' : 'Verificar conexión D1'}</span>
+                </button>
               )}
             </div>
           )}
@@ -1425,6 +1449,7 @@ export default function App() {
               onOptimizeImage={(file, cb) =>
                 readImageAsOptimizedDataUrl(file, (url) => cb(url))
               }
+              cloudDbConnected={Boolean(backendHealth?.ok && backendHealth?.dbBound)}
             />
           ) : adminTab === 'viewer' ? (
             <SiteSupportViewer

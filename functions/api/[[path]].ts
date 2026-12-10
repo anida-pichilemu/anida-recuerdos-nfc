@@ -28,6 +28,34 @@ interface D1Database {
 
 interface Env {
   DB?: D1Database;
+  [key: string]: unknown;
+}
+
+function isD1Database(val: unknown): val is D1Database {
+  return (
+    Boolean(val) &&
+    typeof val === 'object' &&
+    typeof (val as D1Database).prepare === 'function' &&
+    typeof (val as D1Database).batch === 'function'
+  );
+}
+
+function resolveD1Database(env: Env): { db: D1Database | null; bindingName: string | null } {
+  const preferredKeys = ['DB', 'db', 'ANIDA_DB', 'anida_db', 'DATABASE', 'D1'];
+  for (const key of preferredKeys) {
+    const candidate = env?.[key];
+    if (isD1Database(candidate)) {
+      return { db: candidate, bindingName: key };
+    }
+  }
+  if (env && typeof env === 'object') {
+    for (const [key, val] of Object.entries(env)) {
+      if (isD1Database(val)) {
+        return { db: val, bindingName: key };
+      }
+    }
+  }
+  return { db: null, bindingName: null };
 }
 
 interface PagesContext {
@@ -783,12 +811,15 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const subPath = '/' + segments.join('/');
   const url = new URL(request.url);
 
+  const resolvedDb = resolveD1Database(env);
+
   // Health Check endpoint
   if (method === 'GET' && subPath === '/health') {
     return jsonResponse({
-      ok: Boolean(env.DB),
+      ok: Boolean(resolvedDb.db),
       backend: 'cloudflare-d1',
-      dbBound: Boolean(env.DB),
+      dbBound: Boolean(resolvedDb.db),
+      bindingName: resolvedDb.bindingName,
     });
   }
 
@@ -879,12 +910,12 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     return jsonResponse(result);
   }
 
-  // All remaining routes require Cloudflare D1 binding `DB`
-  const db = env.DB;
+  // All remaining routes require a Cloudflare D1 binding
+  const db = resolvedDb.db;
   if (!db) {
     return jsonResponse(
       {
-        error: 'D1 database binding "DB" is not configured in Cloudflare Pages Settings -> Functions.',
+        error: 'D1 database binding "DB" is not configured in Cloudflare Pages Settings -> Bindings / Functions.',
         code: 'D1_NOT_BOUND',
       },
       503
